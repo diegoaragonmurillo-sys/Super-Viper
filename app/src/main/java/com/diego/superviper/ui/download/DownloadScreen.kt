@@ -45,12 +45,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -72,6 +75,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,6 +106,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil.compose.AsyncImage
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.R
+import com.diego.superviper.data.downloader.QueuedDownloadSummary
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.MediaAsset
@@ -113,6 +119,7 @@ import com.diego.superviper.ui.components.NeonButton
 import com.diego.superviper.ui.components.NeonProgressBar
 import com.diego.superviper.ui.components.NeonPulseDot
 import com.diego.superviper.ui.components.openDownloadedFile
+import com.diego.superviper.ui.components.shareDownloadedFile
 import com.diego.superviper.ui.theme.DeepSpaceBackground
 import com.diego.superviper.ui.theme.ElectricViolet
 import com.diego.superviper.ui.theme.NeonCyan
@@ -145,8 +152,8 @@ private val SUPPORTED_PLATFORMS = listOf(
 private val CLIPBOARD_URL_REGEX = Regex("https?://[^\\s]+", RegexOption.IGNORE_CASE)
 
 /**
- * Pantalla principal futurista para analizar enlaces, explorar plataformas rápidas,
- * revisar estadísticas locales y descargar video, audio, imágenes o carruseles.
+ * Pantalla principal futurista para analizar enlaces, recortar clips, encolar descargas,
+ * explorar plataformas rápidas y gestionar descargas recientes.
  */
 @Composable
 fun DownloadScreen(
@@ -160,13 +167,18 @@ fun DownloadScreen(
     onPasteAndAnalyze: (String) -> Unit,
     onClear: () -> Unit,
     onAnalyzeClick: () -> Unit,
+    onLoadFullPlaylist: () -> Unit,
     onModeSelected: (DownloadMode) -> Unit,
     onQualitySelected: (VideoQuality) -> Unit,
+    onToggleTrim: (Boolean) -> Unit,
+    onTrimStartChanged: (String) -> Unit,
+    onTrimEndChanged: (String) -> Unit,
     onToggleAssetSelection: (String) -> Unit,
     onSelectAllAssets: () -> Unit,
     onClearAssetSelection: () -> Unit,
     onDownloadClick: () -> Unit,
     onDownloadSingleAsset: (MediaAsset) -> Unit,
+    onRemoveQueuedItem: (String) -> Unit,
     onCancelDownloadClick: () -> Unit,
     onDismissMessages: () -> Unit,
     onOpenHistoryTab: () -> Unit,
@@ -174,6 +186,8 @@ fun DownloadScreen(
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     var pendingPermissionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     // Detector de enlaces en el portapapeles al volver a la app
@@ -202,7 +216,6 @@ fun DownloadScreen(
         }
     }
 
-    // En Android 8 y 9 se solicita permiso de escritura antes de exportar a Descargas o Galería
     val storagePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -237,10 +250,10 @@ fun DownloadScreen(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Cabecera Hero con medallón del logo oficial
         HeroHeader(
             engineState = engineState,
-            ytDlpVersion = ytDlpVersion
+            ytDlpVersion = ytDlpVersion,
+            primaryColor = primaryColor
         )
 
         if (engineState !is EngineInitState.Ready) {
@@ -250,11 +263,26 @@ fun DownloadScreen(
             )
         }
 
-        // Aviso inteligente estilo Snaptube cuando hay un enlace en el portapapeles
+        // Tarjeta activa de descarga en curso + cola FIFO
+        AnimatedVisibility(
+            visible = uiState.isDownloading,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            ActiveDownloadQueueCard(
+                currentTitle = uiState.currentTaskTitle,
+                progress = uiState.downloadProgress,
+                statusText = uiState.downloadStatusText,
+                etaSeconds = uiState.etaSeconds,
+                queuedItems = uiState.queuedItems,
+                onRemoveQueuedItem = onRemoveQueuedItem,
+                onCancelAllClick = onCancelDownloadClick
+            )
+        }
+
         AnimatedVisibility(
             visible = detectedClipboardUrl != null &&
                 !uiState.isAnalyzing &&
-                !uiState.isDownloading &&
                 engineState is EngineInitState.Ready,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
@@ -262,6 +290,7 @@ fun DownloadScreen(
             detectedClipboardUrl?.let { clipUrl ->
                 ClipboardDetectedCard(
                     detectedUrl = clipUrl,
+                    primaryColor = primaryColor,
                     onAnalyze = {
                         dismissedClipboardUrl = clipUrl
                         detectedClipboardUrl = null
@@ -278,8 +307,8 @@ fun DownloadScreen(
 
         // Tarjeta principal de ingreso de enlace
         GlassCard(
-            glowColor = NeonCyan,
-            secondaryGlowColor = ElectricViolet
+            glowColor = primaryColor,
+            secondaryGlowColor = secondaryColor
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -293,7 +322,8 @@ fun DownloadScreen(
                 )
 
                 PasteChip(
-                    enabled = !uiState.isAnalyzing && !uiState.isDownloading,
+                    enabled = !uiState.isAnalyzing,
+                    accentColor = primaryColor,
                     onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
                             as? ClipboardManager
@@ -312,17 +342,16 @@ fun DownloadScreen(
                 value = uiState.urlInput,
                 onValueChange = onUrlChanged,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = !uiState.isDownloading,
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "Pega aquí el enlace (IG, YT, TikTok, X, imagen...)",
+                        text = "Pega aquí el enlace (IG, YT, TikTok, X, playlist...)",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
                 },
                 trailingIcon = {
-                    if (uiState.urlInput.isNotEmpty() && !uiState.isDownloading) {
+                    if (uiState.urlInput.isNotEmpty()) {
                         IconButton(onClick = onClear) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -346,12 +375,11 @@ fun DownloadScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = DeepSpaceBackground.copy(alpha = 0.72f),
                     unfocusedContainerColor = DeepSpaceBackground.copy(alpha = 0.56f),
-                    disabledContainerColor = DeepSpaceBackground.copy(alpha = 0.4f),
-                    focusedBorderColor = NeonCyan,
-                    unfocusedBorderColor = NeonCyan.copy(alpha = 0.35f),
+                    focusedBorderColor = primaryColor,
+                    unfocusedBorderColor = primaryColor.copy(alpha = 0.35f),
                     focusedTextColor = TextPrimary,
                     unfocusedTextColor = TextPrimary,
-                    cursorColor = NeonCyan
+                    cursorColor = primaryColor
                 )
             )
 
@@ -364,14 +392,13 @@ fun DownloadScreen(
                     onAnalyzeClick()
                 },
                 isLoading = uiState.isAnalyzing,
-                enabled = engineState is EngineInitState.Ready &&
-                    uiState.urlInput.isNotBlank() &&
-                    !uiState.isDownloading,
-                leadingIcon = Icons.Rounded.Search
+                enabled = engineState is EngineInitState.Ready && uiState.urlInput.isNotBlank(),
+                leadingIcon = Icons.Rounded.Search,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor
             )
         }
 
-        // Tarjeta animada durante el análisis
         AnimatedVisibility(
             visible = uiState.isAnalyzing,
             enter = fadeIn() + expandVertically(),
@@ -380,7 +407,6 @@ fun DownloadScreen(
             CyberAnalyzingCard(url = uiState.urlInput)
         }
 
-        // Tarjeta de error
         AnimatedVisibility(
             visible = uiState.errorMessage != null,
             enter = fadeIn() + expandVertically(),
@@ -397,66 +423,22 @@ fun DownloadScreen(
             }
         }
 
-        // Tarjeta de éxito con acceso directo para abrir el archivo
         AnimatedVisibility(
             visible = uiState.successMessage != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
             uiState.successMessage?.let { message ->
-                GlassCard(
-                    glowColor = NeonSuccess,
-                    secondaryGlowColor = NeonCyan
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = NeonSuccess,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Descarga completada",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = NeonSuccess
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextPrimary
-                            )
-                        }
-                        IconButton(onClick = onDismissMessages) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cerrar aviso",
-                                tint = TextSecondary
-                            )
-                        }
-                    }
-
-                    uiState.lastDownloadedItem?.let { downloadedItem ->
-                        Spacer(modifier = Modifier.height(12.dp))
-                        NeonButton(
-                            text = "Abrir archivo",
-                            onClick = { openDownloadedFile(context, downloadedItem) },
-                            isOutlined = true,
-                            leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            primaryColor = NeonSuccess,
-                            secondaryColor = NeonCyan
-                        )
-                    }
-                }
+                SuccessDownloadCard(
+                    message = message,
+                    downloadedItem = uiState.lastDownloadedItem,
+                    onOpen = { item -> openDownloadedFile(context, item) },
+                    onShare = { item -> shareDownloadedFile(context, item) },
+                    onDismiss = onDismissMessages
+                )
             }
         }
 
-        // Vista previa adaptada cuando hay enlace analizado
         AnimatedVisibility(
             visible = uiState.mediaInfo != null,
             enter = fadeIn() + expandVertically(),
@@ -468,29 +450,36 @@ fun DownloadScreen(
                     selectedMode = uiState.selectedMode,
                     selectedQuality = uiState.selectedQuality,
                     selectedAssetIds = uiState.selectedAssetIds,
+                    trimEnabled = uiState.trimEnabled,
+                    trimStartInput = uiState.trimStartInput,
+                    trimEndInput = uiState.trimEndInput,
                     isDownloading = uiState.isDownloading,
-                    downloadProgress = uiState.downloadProgress,
-                    downloadStatusText = uiState.downloadStatusText,
-                    etaSeconds = uiState.etaSeconds,
                     onModeSelected = onModeSelected,
                     onQualitySelected = onQualitySelected,
+                    onToggleTrim = onToggleTrim,
+                    onTrimStartChanged = onTrimStartChanged,
+                    onTrimEndChanged = onTrimEndChanged,
+                    onLoadFullPlaylist = onLoadFullPlaylist,
                     onToggleAssetSelection = onToggleAssetSelection,
                     onSelectAllAssets = onSelectAllAssets,
                     onClearAssetSelection = onClearAssetSelection,
                     onDownloadClick = { runWithStoragePermission(onDownloadClick) },
                     onDownloadSingleAsset = { asset ->
                         runWithStoragePermission { onDownloadSingleAsset(asset) }
-                    },
-                    onCancelClick = onCancelDownloadClick
+                    }
                 )
             }
         }
 
-        // Centro de mando (estadísticas, plataformas rápidas y recientes / guía)
         if (uiState.mediaInfo == null && !uiState.isAnalyzing) {
-            StatsSummaryRow(recentHistory = recentHistory)
+            StatsSummaryRow(
+                recentHistory = recentHistory,
+                primaryColor = primaryColor
+            )
 
             PlatformsGridCard(
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
                 onOpenPlatform = { platformUrl ->
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(platformUrl)).apply {
@@ -504,11 +493,12 @@ fun DownloadScreen(
             if (recentHistory.isNotEmpty()) {
                 RecentDownloadsSection(
                     items = recentHistory.take(5),
+                    primaryColor = primaryColor,
                     onOpenItem = { item -> openDownloadedFile(context, item) },
                     onSeeAll = onOpenHistoryTab
                 )
             } else {
-                QuickFlowGuideCard()
+                QuickFlowGuideCard(primaryColor = primaryColor)
             }
         }
 
@@ -517,9 +507,216 @@ fun DownloadScreen(
 }
 
 @Composable
+internal fun ActiveDownloadQueueCard(
+    currentTitle: String,
+    progress: Float,
+    statusText: String,
+    etaSeconds: Long,
+    queuedItems: List<QueuedDownloadSummary>,
+    onRemoveQueuedItem: (String) -> Unit,
+    onCancelAllClick: () -> Unit,
+    onMinimizeToBackground: (() -> Unit)? = null
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+
+    GlassCard(
+        glowColor = primaryColor,
+        secondaryGlowColor = secondaryColor,
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        if (currentTitle.isNotBlank()) {
+            Text(
+                text = currentTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        val statusWithEta = if (etaSeconds > 0L) {
+            "$statusText (${etaSeconds}s restantes)"
+        } else {
+            statusText.ifBlank { "Descargando..." }
+        }
+        NeonProgressBar(
+            progress = progress,
+            statusLabel = statusWithEta
+        )
+
+        if (queuedItems.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = null,
+                    tint = primaryColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "EN COLA (${queuedItems.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = primaryColor
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                queuedItems.take(4).forEach { queued ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DeepSpaceBackground.copy(alpha = 0.65f))
+                            .border(1.dp, primaryColor.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = queued.mode.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = primaryColor
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = queued.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { onRemoveQueuedItem(queued.id) },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Quitar de la cola",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                if (queuedItems.size > 4) {
+                    Text(
+                        text = "+${queuedItems.size - 4} elemento(s) más en espera",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+
+        if (onMinimizeToBackground != null) {
+            Spacer(modifier = Modifier.height(14.dp))
+            NeonButton(
+                text = "Segundo plano",
+                onClick = onMinimizeToBackground,
+                isOutlined = true,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        NeonButton(
+            text = if (queuedItems.isNotEmpty()) "Cancelar todo" else "Cancelar",
+            onClick = onCancelAllClick,
+            isOutlined = true,
+            leadingIcon = Icons.Rounded.Close,
+            primaryColor = NeonError,
+            secondaryColor = NeonError
+        )
+    }
+}
+
+@Composable
+internal fun SuccessDownloadCard(
+    message: String,
+    downloadedItem: DownloadItem?,
+    onOpen: (DownloadItem) -> Unit,
+    onShare: (DownloadItem) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    GlassCard(
+        glowColor = NeonSuccess,
+        secondaryGlowColor = primaryColor
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = NeonSuccess,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Descarga completada",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = NeonSuccess
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextPrimary
+                )
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cerrar aviso",
+                    tint = TextSecondary
+                )
+            }
+        }
+
+        downloadedItem?.let { item ->
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NeonButton(
+                    text = "Abrir",
+                    onClick = { onOpen(item) },
+                    isOutlined = true,
+                    leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    primaryColor = NeonSuccess,
+                    secondaryColor = primaryColor,
+                    modifier = Modifier.weight(1f)
+                )
+                NeonButton(
+                    text = "Compartir",
+                    onClick = { onShare(item) },
+                    isOutlined = true,
+                    leadingIcon = Icons.Rounded.Share,
+                    primaryColor = primaryColor,
+                    secondaryColor = NeonSuccess,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HeroHeader(
     engineState: EngineInitState,
-    ytDlpVersion: String?
+    ytDlpVersion: String?,
+    primaryColor: Color
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -535,11 +732,11 @@ private fun HeroHeader(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(SurfaceDark)
+                    .background(MaterialTheme.colorScheme.surface)
                     .border(
                         width = 1.6.dp,
                         brush = Brush.linearGradient(
-                            colors = listOf(NeonCyan, NeonSuccess)
+                            colors = listOf(primaryColor, NeonSuccess)
                         ),
                         shape = CircleShape
                     ),
@@ -558,7 +755,7 @@ private fun HeroHeader(
                     text = "SUPER VIPER",
                     style = MaterialTheme.typography.headlineMedium.copy(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(NeonCyan, NeonSuccess)
+                            colors = listOf(primaryColor, NeonSuccess)
                         )
                     )
                 )
@@ -584,7 +781,7 @@ private fun EngineReadyBadge(ytDlpVersion: String?) {
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(SurfaceDark.copy(alpha = 0.88f))
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
                 .border(1.dp, NeonSuccess.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -611,12 +808,13 @@ private fun EngineReadyBadge(ytDlpVersion: String?) {
 @Composable
 private fun ClipboardDetectedCard(
     detectedUrl: String,
+    primaryColor: Color,
     onAnalyze: () -> Unit,
     onDismiss: () -> Unit
 ) {
     GlassCard(
         glowColor = NeonSuccess,
-        secondaryGlowColor = NeonCyan,
+        secondaryGlowColor = primaryColor,
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -663,7 +861,7 @@ private fun ClipboardDetectedCard(
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(NeonCyan, NeonSuccess)
+                            colors = listOf(primaryColor, NeonSuccess)
                         )
                     )
                     .clickable(onClick = onAnalyze)
@@ -692,7 +890,10 @@ private fun ClipboardDetectedCard(
 }
 
 @Composable
-private fun StatsSummaryRow(recentHistory: List<DownloadItem>) {
+private fun StatsSummaryRow(
+    recentHistory: List<DownloadItem>,
+    primaryColor: Color
+) {
     val totalCount = recentHistory.size
     val mediaCount = recentHistory.count {
         it.mode == DownloadMode.VIDEO ||
@@ -708,7 +909,7 @@ private fun StatsSummaryRow(recentHistory: List<DownloadItem>) {
         StatMiniCard(
             value = totalCount.toString(),
             label = "Descargas",
-            accentColor = NeonCyan,
+            accentColor = primaryColor,
             modifier = Modifier.weight(1f)
         )
         StatMiniCard(
@@ -737,7 +938,7 @@ private fun StatMiniCard(
         modifier = modifier,
         cornerRadius = 16.dp,
         glowColor = accentColor,
-        secondaryGlowColor = ElectricViolet,
+        secondaryGlowColor = MaterialTheme.colorScheme.secondary,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp)
     ) {
         Column(
@@ -764,11 +965,13 @@ private fun StatMiniCard(
 
 @Composable
 private fun PlatformsGridCard(
+    primaryColor: Color,
+    secondaryColor: Color,
     onOpenPlatform: (String) -> Unit
 ) {
     GlassCard(
-        glowColor = ElectricViolet,
-        secondaryGlowColor = NeonCyan,
+        glowColor = secondaryColor,
+        secondaryGlowColor = primaryColor,
         contentPadding = PaddingValues(16.dp)
     ) {
         Row(
@@ -863,6 +1066,7 @@ private fun PlatformTile(
 @Composable
 private fun RecentDownloadsSection(
     items: List<DownloadItem>,
+    primaryColor: Color,
     onOpenItem: (DownloadItem) -> Unit,
     onSeeAll: () -> Unit
 ) {
@@ -880,7 +1084,7 @@ private fun RecentDownloadsSection(
             Text(
                 text = "Ver todo",
                 style = MaterialTheme.typography.labelMedium,
-                color = NeonCyan,
+                color = primaryColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onSeeAll)
@@ -925,7 +1129,7 @@ private fun RecentDownloadMiniCard(
         modifier = Modifier
             .width(164.dp)
             .clip(shape)
-            .background(SurfaceDark.copy(alpha = 0.85f))
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f))
             .border(1.dp, badgeColor.copy(alpha = 0.35f), shape)
             .clickable(onClick = onClick)
             .padding(8.dp),
@@ -981,9 +1185,9 @@ private fun RecentDownloadMiniCard(
 }
 
 @Composable
-private fun QuickFlowGuideCard() {
+private fun QuickFlowGuideCard(primaryColor: Color) {
     GlassCard(
-        glowColor = NeonCyan,
+        glowColor = primaryColor,
         secondaryGlowColor = NeonSuccess,
         contentPadding = PaddingValues(16.dp)
     ) {
@@ -994,13 +1198,13 @@ private fun QuickFlowGuideCard() {
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = NeonCyan,
+                tint = primaryColor,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = "FLUJO RÁPIDO",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeonCyan
+                color = primaryColor
             )
         }
 
@@ -1011,17 +1215,17 @@ private fun QuickFlowGuideCard() {
                 stepNumber = "1",
                 text = "Comparte desde cualquier app → Super_Viper",
                 icon = Icons.Rounded.Share,
-                accentColor = NeonCyan
+                accentColor = primaryColor
             )
             GuideStepRow(
                 stepNumber = "2",
-                text = "Elige calidad MP4, MP3/M4A o fotos del carrusel",
+                text = "Elige calidad MP4, recorte, MP3/M4A o fotos",
                 icon = Icons.Rounded.HighQuality,
                 accentColor = NeonMagenta
             )
             GuideStepRow(
                 stepNumber = "3",
-                text = "Guardado automático en Galería o Descargas",
+                text = "Cola continua en segundo plano y guardado local",
                 icon = Icons.Rounded.Download,
                 accentColor = NeonSuccess
             )
@@ -1078,11 +1282,12 @@ internal fun EngineBannerCard(
     onRetry: () -> Unit
 ) {
     val isError = engineState is EngineInitState.Error
-    val accent = if (isError) NeonError else NeonCyan
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val accent = if (isError) NeonError else primaryColor
 
     GlassCard(
         glowColor = accent,
-        secondaryGlowColor = ElectricViolet
+        secondaryGlowColor = MaterialTheme.colorScheme.secondary
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1098,7 +1303,7 @@ internal fun EngineBannerCard(
             } else {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
-                    color = NeonCyan,
+                    color = primaryColor,
                     strokeWidth = 2.2.dp
                 )
             }
@@ -1144,13 +1349,14 @@ internal fun EngineBannerCard(
 @Composable
 private fun PasteChip(
     enabled: Boolean,
+    accentColor: Color,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(SurfaceElevated.copy(alpha = 0.85f))
-            .border(1.dp, NeonCyan.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1159,13 +1365,13 @@ private fun PasteChip(
         Icon(
             imageVector = Icons.Rounded.ContentPaste,
             contentDescription = null,
-            tint = if (enabled) NeonCyan else TextSecondary,
+            tint = if (enabled) accentColor else TextSecondary,
             modifier = Modifier.size(14.dp)
         )
         Text(
             text = "Pegar",
             style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) NeonCyan else TextSecondary
+            color = if (enabled) accentColor else TextSecondary
         )
     }
 }
@@ -1176,20 +1382,24 @@ internal fun MediaPreviewCard(
     selectedMode: DownloadMode,
     selectedQuality: VideoQuality,
     selectedAssetIds: Set<String>,
+    trimEnabled: Boolean,
+    trimStartInput: String,
+    trimEndInput: String,
     isDownloading: Boolean,
-    downloadProgress: Float,
-    downloadStatusText: String,
-    etaSeconds: Long,
     onModeSelected: (DownloadMode) -> Unit,
     onQualitySelected: (VideoQuality) -> Unit,
+    onToggleTrim: (Boolean) -> Unit,
+    onTrimStartChanged: (String) -> Unit,
+    onTrimEndChanged: (String) -> Unit,
+    onLoadFullPlaylist: (() -> Unit)?,
     onToggleAssetSelection: (String) -> Unit,
     onSelectAllAssets: () -> Unit,
     onClearAssetSelection: () -> Unit,
     onDownloadClick: () -> Unit,
-    onDownloadSingleAsset: (MediaAsset) -> Unit,
-    onCancelClick: () -> Unit,
-    onMinimizeToBackground: (() -> Unit)? = null
+    onDownloadSingleAsset: (MediaAsset) -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     val selectedAssets = mediaInfo.assets.filter { it.id in selectedAssetIds }
     val showVideoSelectors = if (mediaInfo.isCarousel) {
         selectedAssets.any { it.type == MediaAssetType.VIDEO }
@@ -1198,21 +1408,21 @@ internal fun MediaPreviewCard(
     }
 
     GlassCard(
-        glowColor = if (mediaInfo.hasOnlyImages) NeonSuccess else ElectricViolet,
-        secondaryGlowColor = NeonCyan
+        glowColor = if (mediaInfo.hasOnlyImages) NeonSuccess else secondaryColor,
+        secondaryGlowColor = primaryColor
     ) {
         if (mediaInfo.isCarousel) {
             CarouselSection(
                 mediaInfo = mediaInfo,
                 selectedAssetIds = selectedAssetIds,
-                isDownloading = isDownloading,
+                primaryColor = primaryColor,
                 onToggleAssetSelection = onToggleAssetSelection,
                 onSelectAllAssets = onSelectAllAssets,
                 onClearAssetSelection = onClearAssetSelection,
                 onDownloadSingleAsset = onDownloadSingleAsset
             )
         } else {
-            SingleMediaThumbnail(mediaInfo = mediaInfo)
+            SingleMediaThumbnail(mediaInfo = mediaInfo, primaryColor = primaryColor)
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -1240,6 +1450,33 @@ internal fun MediaPreviewCard(
             )
         }
 
+        // Botón para expandir una playlist de YouTube cuando el enlace trae ?list=
+        if (mediaInfo.hasPlaylistParam && !mediaInfo.isCarousel && onLoadFullPlaylist != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(secondaryColor.copy(alpha = 0.16f))
+                    .border(1.dp, secondaryColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .clickable(onClick = onLoadFullPlaylist)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    tint = primaryColor,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Cargar playlist completa",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = primaryColor
+                )
+            }
+        }
+
         if (showVideoSelectors) {
             Spacer(modifier = Modifier.height(16.dp))
             Text(
@@ -1256,8 +1493,7 @@ internal fun MediaPreviewCard(
                 ModeSelectorChip(
                     mode = DownloadMode.VIDEO,
                     selected = selectedMode == DownloadMode.VIDEO,
-                    enabled = !isDownloading,
-                    accentColor = NeonCyan,
+                    accentColor = primaryColor,
                     icon = Icons.Rounded.Movie,
                     onClick = { onModeSelected(DownloadMode.VIDEO) },
                     modifier = Modifier.weight(1f)
@@ -1265,7 +1501,6 @@ internal fun MediaPreviewCard(
                 ModeSelectorChip(
                     mode = DownloadMode.AUDIO,
                     selected = selectedMode == DownloadMode.AUDIO,
-                    enabled = !isDownloading,
                     accentColor = NeonMagenta,
                     icon = Icons.Rounded.AudioFile,
                     onClick = { onModeSelected(DownloadMode.AUDIO) },
@@ -1274,8 +1509,7 @@ internal fun MediaPreviewCard(
                 ModeSelectorChip(
                     mode = DownloadMode.AUDIO_M4A,
                     selected = selectedMode == DownloadMode.AUDIO_M4A,
-                    enabled = !isDownloading,
-                    accentColor = ElectricViolet,
+                    accentColor = secondaryColor,
                     icon = Icons.Rounded.AudioFile,
                     onClick = { onModeSelected(DownloadMode.AUDIO_M4A) },
                     modifier = Modifier.weight(1f)
@@ -1291,7 +1525,7 @@ internal fun MediaPreviewCard(
                     Icon(
                         imageVector = Icons.Rounded.HighQuality,
                         contentDescription = null,
-                        tint = NeonCyan,
+                        tint = primaryColor,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
@@ -1312,84 +1546,177 @@ internal fun MediaPreviewCard(
                         QualitySelectorChip(
                             quality = quality,
                             selected = selectedQuality == quality,
-                            enabled = !isDownloading,
+                            primaryColor = primaryColor,
                             onClick = { onQualitySelected(quality) }
                         )
                     }
                 }
             }
+
+            // Recorte (Trim) opcional para videos individuales
+            if (!mediaInfo.isCarousel && mediaInfo.hasVideo) {
+                Spacer(modifier = Modifier.height(14.dp))
+                TrimSection(
+                    trimEnabled = trimEnabled,
+                    trimStartInput = trimStartInput,
+                    trimEndInput = trimEndInput,
+                    primaryColor = primaryColor,
+                    onToggleTrim = onToggleTrim,
+                    onTrimStartChanged = onTrimStartChanged,
+                    onTrimEndChanged = onTrimEndChanged
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        if (isDownloading) {
-            val statusWithEta = if (etaSeconds > 0L) {
-                "$downloadStatusText (${etaSeconds}s restantes)"
-            } else {
-                downloadStatusText.ifBlank { "Descargando..." }
-            }
-            NeonProgressBar(
-                progress = downloadProgress,
-                statusLabel = statusWithEta
-            )
-            if (onMinimizeToBackground != null) {
-                Spacer(modifier = Modifier.height(14.dp))
-                NeonButton(
-                    text = "Segundo plano",
-                    onClick = onMinimizeToBackground,
-                    isOutlined = true,
-                    primaryColor = NeonCyan,
-                    secondaryColor = ElectricViolet
+        val baseActionLabel = when {
+            mediaInfo.isCarousel && selectedAssets.size == mediaInfo.assets.size ->
+                "todo (${selectedAssets.size})"
+            mediaInfo.isCarousel ->
+                "selección (${selectedAssets.size})"
+            mediaInfo.hasOnlyImages ->
+                "imagen"
+            selectedMode == DownloadMode.VIDEO && trimEnabled ->
+                "clip (${selectedQuality.label})"
+            selectedMode == DownloadMode.VIDEO ->
+                "video (${selectedQuality.label})"
+            selectedMode == DownloadMode.AUDIO ->
+                "audio MP3"
+            selectedMode == DownloadMode.AUDIO_M4A ->
+                "audio M4A"
+            else -> ""
+        }
+
+        val buttonLabel = if (isDownloading) {
+            "Agregar a cola ($baseActionLabel)"
+        } else {
+            "Descargar $baseActionLabel".trim()
+        }
+
+        val buttonPrimary = when {
+            mediaInfo.hasOnlyImages -> NeonSuccess
+            selectedMode == DownloadMode.VIDEO -> primaryColor
+            else -> NeonMagenta
+        }
+
+        NeonButton(
+            text = buttonLabel,
+            onClick = onDownloadClick,
+            enabled = !mediaInfo.isCarousel || selectedAssets.isNotEmpty(),
+            leadingIcon = if (isDownloading) Icons.AutoMirrored.Rounded.QueueMusic else Icons.Rounded.Download,
+            primaryColor = buttonPrimary,
+            secondaryColor = secondaryColor
+        )
+    }
+}
+
+@Composable
+private fun TrimSection(
+    trimEnabled: Boolean,
+    trimStartInput: String,
+    trimEndInput: String,
+    primaryColor: Color,
+    onToggleTrim: (Boolean) -> Unit,
+    onTrimStartChanged: (String) -> Unit,
+    onTrimEndChanged: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(DeepSpaceBackground.copy(alpha = 0.55f))
+            .border(1.dp, primaryColor.copy(alpha = if (trimEnabled) 0.5f else 0.2f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleTrim(!trimEnabled) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCut,
+                    contentDescription = null,
+                    tint = if (trimEnabled) primaryColor else TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Recortar fragmento (Trim)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (trimEnabled) TextPrimary else TextSecondary
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            NeonButton(
-                text = "Cancelar",
-                onClick = onCancelClick,
-                isOutlined = true,
-                leadingIcon = Icons.Rounded.Close,
-                primaryColor = NeonError,
-                secondaryColor = NeonError
+            Switch(
+                checked = trimEnabled,
+                onCheckedChange = onToggleTrim,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = DeepSpaceBackground,
+                    checkedTrackColor = primaryColor,
+                    uncheckedThumbColor = TextSecondary,
+                    uncheckedTrackColor = SurfaceDark
+                )
             )
-        } else {
-            val buttonLabel = when {
-                mediaInfo.isCarousel && selectedAssets.size == mediaInfo.assets.size ->
-                    "Descargar todo (${selectedAssets.size})"
-                mediaInfo.isCarousel ->
-                    "Descargar selección (${selectedAssets.size})"
-                mediaInfo.hasOnlyImages ->
-                    "Descargar imagen"
-                selectedMode == DownloadMode.VIDEO ->
-                    "Descargar video (${selectedQuality.label})"
-                selectedMode == DownloadMode.AUDIO ->
-                    "Descargar audio MP3"
-                selectedMode == DownloadMode.AUDIO_M4A ->
-                    "Descargar audio M4A"
-                else -> "Descargar"
-            }
+        }
 
-            val buttonPrimary = when {
-                mediaInfo.hasOnlyImages -> NeonSuccess
-                selectedMode == DownloadMode.VIDEO -> NeonCyan
-                else -> NeonMagenta
+        AnimatedVisibility(visible = trimEnabled) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = trimStartInput,
+                    onValueChange = onTrimStartChanged,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    label = { Text("Inicio (mm:ss)", style = MaterialTheme.typography.labelSmall) },
+                    placeholder = { Text("00:00", style = MaterialTheme.typography.bodySmall) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = primaryColor,
+                        unfocusedBorderColor = TextSecondary.copy(alpha = 0.35f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = primaryColor,
+                        unfocusedLabelColor = TextSecondary
+                    )
+                )
+                OutlinedTextField(
+                    value = trimEndInput,
+                    onValueChange = onTrimEndChanged,
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    label = { Text("Fin (mm:ss)", style = MaterialTheme.typography.labelSmall) },
+                    placeholder = { Text("00:30", style = MaterialTheme.typography.bodySmall) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = primaryColor,
+                        unfocusedBorderColor = TextSecondary.copy(alpha = 0.35f),
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedLabelColor = primaryColor,
+                        unfocusedLabelColor = TextSecondary
+                    )
+                )
             }
-
-            NeonButton(
-                text = buttonLabel,
-                onClick = onDownloadClick,
-                enabled = !mediaInfo.isCarousel || selectedAssets.isNotEmpty(),
-                leadingIcon = Icons.Rounded.Download,
-                primaryColor = buttonPrimary,
-                secondaryColor = ElectricViolet
-            )
         }
     }
 }
 
 @Composable
-private fun SingleMediaThumbnail(mediaInfo: MediaInfo) {
+private fun SingleMediaThumbnail(
+    mediaInfo: MediaInfo,
+    primaryColor: Color
+) {
     val isImageOnly = mediaInfo.hasOnlyImages
-    val accent = if (isImageOnly) NeonSuccess else NeonCyan
+    val accent = if (isImageOnly) NeonSuccess else primaryColor
 
     Box(
         modifier = Modifier
@@ -1457,7 +1784,7 @@ private fun SingleMediaThumbnail(mediaInfo: MediaInfo) {
 private fun CarouselSection(
     mediaInfo: MediaInfo,
     selectedAssetIds: Set<String>,
-    isDownloading: Boolean,
+    primaryColor: Color,
     onToggleAssetSelection: (String) -> Unit,
     onSelectAllAssets: () -> Unit,
     onClearAssetSelection: () -> Unit,
@@ -1469,21 +1796,23 @@ private fun CarouselSection(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "CARRUSEL (${mediaInfo.assets.size} elementos)",
+            text = if (mediaInfo.hasVideo && !mediaInfo.hasOnlyImages) {
+                "LISTA / CARRUSEL (${mediaInfo.assets.size})"
+            } else {
+                "CARRUSEL (${mediaInfo.assets.size} elementos)"
+            },
             style = MaterialTheme.typography.labelLarge,
-            color = NeonCyan
+            color = primaryColor
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionPill(
                 text = "Todas",
-                enabled = !isDownloading,
-                accentColor = NeonCyan,
+                accentColor = primaryColor,
                 onClick = onSelectAllAssets
             )
             SmallActionPill(
                 text = "Ninguna",
-                enabled = !isDownloading,
                 accentColor = TextSecondary,
                 onClick = onClearAssetSelection
             )
@@ -1504,7 +1833,7 @@ private fun CarouselSection(
                 asset = asset,
                 totalCount = mediaInfo.assets.size,
                 selected = selected,
-                enabled = !isDownloading,
+                primaryColor = primaryColor,
                 onToggleSelect = { onToggleAssetSelection(asset.id) },
                 onDownloadSingle = { onDownloadSingleAsset(asset) }
             )
@@ -1517,12 +1846,12 @@ private fun CarouselAssetCard(
     asset: MediaAsset,
     totalCount: Int,
     selected: Boolean,
-    enabled: Boolean,
+    primaryColor: Color,
     onToggleSelect: () -> Unit,
     onDownloadSingle: () -> Unit
 ) {
     val isImage = asset.type == MediaAssetType.IMAGE
-    val badgeColor = if (isImage) NeonSuccess else NeonCyan
+    val badgeColor = if (isImage) NeonSuccess else primaryColor
     val borderColor by animateColorAsState(
         targetValue = if (selected) badgeColor else TextSecondary.copy(alpha = 0.25f),
         animationSpec = tween(durationMillis = 180),
@@ -1536,7 +1865,7 @@ private fun CarouselAssetCard(
             .clip(shape)
             .background(DeepSpaceBackground.copy(alpha = 0.85f))
             .border(BorderStroke(if (selected) 1.6.dp else 1.dp, borderColor), shape)
-            .clickable(enabled = enabled, onClick = onToggleSelect)
+            .clickable(onClick = onToggleSelect)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1612,7 +1941,7 @@ private fun CarouselAssetCard(
                 .clip(RoundedCornerShape(10.dp))
                 .background(SurfaceElevated.copy(alpha = 0.9f))
                 .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                .clickable(enabled = enabled, onClick = onDownloadSingle)
+                .clickable(onClick = onDownloadSingle)
                 .padding(horizontal = 8.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
@@ -1620,14 +1949,14 @@ private fun CarouselAssetCard(
             Icon(
                 imageVector = Icons.Rounded.Download,
                 contentDescription = null,
-                tint = if (enabled) badgeColor else TextSecondary,
+                tint = badgeColor,
                 modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = if (isImage) "Guardar foto" else "Guardar video",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (enabled) TextPrimary else TextSecondary,
+                color = TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1638,7 +1967,6 @@ private fun CarouselAssetCard(
 @Composable
 private fun SmallActionPill(
     text: String,
-    enabled: Boolean,
     accentColor: Color,
     onClick: () -> Unit
 ) {
@@ -1647,13 +1975,13 @@ private fun SmallActionPill(
             .clip(RoundedCornerShape(999.dp))
             .background(SurfaceElevated.copy(alpha = 0.8f))
             .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = if (enabled) accentColor else TextSecondary
+            color = accentColor
         )
     }
 }
@@ -1662,7 +1990,6 @@ private fun SmallActionPill(
 private fun ModeSelectorChip(
     mode: DownloadMode,
     selected: Boolean,
-    enabled: Boolean,
     accentColor: Color,
     icon: ImageVector,
     onClick: () -> Unit,
@@ -1685,7 +2012,7 @@ private fun ModeSelectorChip(
             .clip(shape)
             .background(bgColor)
             .border(BorderStroke(1.2.dp, borderColor), shape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1710,16 +2037,16 @@ private fun ModeSelectorChip(
 private fun QualitySelectorChip(
     quality: VideoQuality,
     selected: Boolean,
-    enabled: Boolean,
+    primaryColor: Color,
     onClick: () -> Unit
 ) {
     val borderColor by animateColorAsState(
-        targetValue = if (selected) NeonCyan else TextSecondary.copy(alpha = 0.25f),
+        targetValue = if (selected) primaryColor else TextSecondary.copy(alpha = 0.25f),
         animationSpec = tween(durationMillis = 180),
         label = "quality_border"
     )
     val bgColor by animateColorAsState(
-        targetValue = if (selected) NeonCyan.copy(alpha = 0.16f) else DeepSpaceBackground.copy(alpha = 0.55f),
+        targetValue = if (selected) primaryColor.copy(alpha = 0.16f) else DeepSpaceBackground.copy(alpha = 0.55f),
         animationSpec = tween(durationMillis = 180),
         label = "quality_bg"
     )
@@ -1730,13 +2057,13 @@ private fun QualitySelectorChip(
             .clip(shape)
             .background(bgColor)
             .border(1.dp, borderColor, shape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp)
     ) {
         Text(
             text = quality.label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) NeonCyan else TextSecondary
+            color = if (selected) primaryColor else TextSecondary
         )
     }
 }

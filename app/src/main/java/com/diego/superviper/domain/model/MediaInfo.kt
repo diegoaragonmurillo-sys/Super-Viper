@@ -10,7 +10,8 @@ data class MediaInfo(
     val durationSeconds: Int,
     val uploader: String?,
     val siteName: String?,
-    val assets: List<MediaAsset> = emptyList()
+    val assets: List<MediaAsset> = emptyList(),
+    val hasPlaylistParam: Boolean = false
 ) {
     val isCarousel: Boolean
         get() = assets.size > 1

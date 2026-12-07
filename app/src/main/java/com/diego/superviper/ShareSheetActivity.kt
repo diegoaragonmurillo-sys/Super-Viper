@@ -41,7 +41,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
@@ -67,20 +66,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
 import com.diego.superviper.ui.components.openDownloadedFile
+import com.diego.superviper.ui.components.shareDownloadedFile
+import com.diego.superviper.ui.download.ActiveDownloadQueueCard
 import com.diego.superviper.ui.download.DownloadViewModel
 import com.diego.superviper.ui.download.EngineBannerCard
 import com.diego.superviper.ui.download.MediaPreviewCard
 import com.diego.superviper.ui.download.StatusFeedbackCard
-import com.diego.superviper.ui.theme.DeepSpaceBackground
-import com.diego.superviper.ui.theme.ElectricViolet
-import com.diego.superviper.ui.theme.NeonCyan
+import com.diego.superviper.ui.download.SuccessDownloadCard
 import com.diego.superviper.ui.theme.NeonError
-import com.diego.superviper.ui.theme.NeonSuccess
 import com.diego.superviper.ui.theme.SuperViperTheme
-import com.diego.superviper.ui.theme.SurfaceDark
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
 
@@ -107,6 +105,9 @@ class ShareSheetActivity : ComponentActivity() {
 
         setContent {
             val engineState by app.initState.collectAsStateWithLifecycle()
+            val settings by app.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = AppSettings()
+            )
             val downloadViewModel: DownloadViewModel = viewModel(
                 factory = DownloadViewModel.factory(app)
             )
@@ -118,18 +119,23 @@ class ShareSheetActivity : ComponentActivity() {
                 pendingSharedLink = null
             }
 
-            SuperViperTheme {
+            SuperViperTheme(preset = settings.backgroundPreset) {
                 ShareOverlaySheet(
                     uiState = uiState,
                     engineState = engineState,
                     onRetryEngineInit = { app.initializeEngine() },
                     onModeSelected = downloadViewModel::onModeSelected,
                     onQualitySelected = downloadViewModel::onQualitySelected,
+                    onToggleTrim = downloadViewModel::onToggleTrim,
+                    onTrimStartChanged = downloadViewModel::onTrimStartChanged,
+                    onTrimEndChanged = downloadViewModel::onTrimEndChanged,
+                    onLoadFullPlaylist = downloadViewModel::loadFullPlaylist,
                     onToggleAssetSelection = downloadViewModel::onToggleAssetSelection,
                     onSelectAllAssets = downloadViewModel::onSelectAllAssets,
                     onClearAssetSelection = downloadViewModel::onClearAssetSelection,
                     onDownloadClick = downloadViewModel::startDownload,
                     onDownloadSingleAsset = downloadViewModel::downloadSingleAsset,
+                    onRemoveQueuedItem = downloadViewModel::removeQueuedItem,
                     onCancelDownloadClick = downloadViewModel::cancelDownload,
                     onRetryAnalyze = { downloadViewModel.analyzeUrl() },
                     onDismissMessages = downloadViewModel::dismissMessages,
@@ -176,11 +182,16 @@ private fun ShareOverlaySheet(
     onRetryEngineInit: () -> Unit,
     onModeSelected: (com.diego.superviper.domain.model.DownloadMode) -> Unit,
     onQualitySelected: (com.diego.superviper.domain.model.VideoQuality) -> Unit,
+    onToggleTrim: (Boolean) -> Unit,
+    onTrimStartChanged: (String) -> Unit,
+    onTrimEndChanged: (String) -> Unit,
+    onLoadFullPlaylist: () -> Unit,
     onToggleAssetSelection: (String) -> Unit,
     onSelectAllAssets: () -> Unit,
     onClearAssetSelection: () -> Unit,
     onDownloadClick: () -> Unit,
     onDownloadSingleAsset: (com.diego.superviper.domain.model.MediaAsset) -> Unit,
+    onRemoveQueuedItem: (String) -> Unit,
     onCancelDownloadClick: () -> Unit,
     onRetryAnalyze: () -> Unit,
     onDismissMessages: () -> Unit,
@@ -188,6 +199,8 @@ private fun ShareOverlaySheet(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     var sheetVisible by remember { mutableStateOf(false) }
     var pendingStorageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -267,15 +280,15 @@ private fun ShareOverlaySheet(
                         width = 1.2.dp,
                         brush = Brush.horizontalGradient(
                             colors = listOf(
-                                NeonCyan.copy(alpha = 0.65f),
-                                ElectricViolet.copy(alpha = 0.55f),
-                                NeonCyan.copy(alpha = 0.65f)
+                                primaryColor.copy(alpha = 0.65f),
+                                secondaryColor.copy(alpha = 0.55f),
+                                primaryColor.copy(alpha = 0.65f)
                             )
                         ),
                         shape = sheetShape
                     ),
                 shape = sheetShape,
-                color = SurfaceDark
+                color = MaterialTheme.colorScheme.surface
             ) {
                 Column(
                     modifier = Modifier
@@ -286,17 +299,15 @@ private fun ShareOverlaySheet(
                         .padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Indicador superior estilo Bottom Sheet
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .width(42.dp)
                             .height(4.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(NeonCyan.copy(alpha = 0.55f))
+                            .background(primaryColor.copy(alpha = 0.55f))
                     )
 
-                    // Cabecera de la hoja flotante
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -306,7 +317,7 @@ private fun ShareOverlaySheet(
                             Text(
                                 text = "SUPER VIPER",
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = NeonCyan
+                                color = primaryColor
                             )
                             Text(
                                 text = "Descarga rápida",
@@ -322,7 +333,7 @@ private fun ShareOverlaySheet(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                     contentDescription = "Abrir aplicación completa",
-                                    tint = NeonCyan
+                                    tint = primaryColor
                                 )
                             }
                             IconButton(onClick = onClose) {
@@ -342,10 +353,23 @@ private fun ShareOverlaySheet(
                         )
                     }
 
+                    if (uiState.isDownloading) {
+                        ActiveDownloadQueueCard(
+                            currentTitle = uiState.currentTaskTitle,
+                            progress = uiState.downloadProgress,
+                            statusText = uiState.downloadStatusText,
+                            etaSeconds = uiState.etaSeconds,
+                            queuedItems = uiState.queuedItems,
+                            onRemoveQueuedItem = onRemoveQueuedItem,
+                            onCancelAllClick = onCancelDownloadClick,
+                            onMinimizeToBackground = onClose
+                        )
+                    }
+
                     if (uiState.isAnalyzing) {
                         GlassCard(
-                            glowColor = NeonCyan,
-                            secondaryGlowColor = ElectricViolet,
+                            glowColor = primaryColor,
+                            secondaryGlowColor = secondaryColor,
                             contentPadding = PaddingValues(16.dp)
                         ) {
                             Row(
@@ -354,7 +378,7 @@ private fun ShareOverlaySheet(
                             ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(22.dp),
-                                    color = NeonCyan,
+                                    color = primaryColor,
                                     strokeWidth = 2.4.dp
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -394,63 +418,26 @@ private fun ShareOverlaySheet(
                                     onClick = onRetryAnalyze,
                                     isOutlined = true,
                                     leadingIcon = Icons.Rounded.Refresh,
-                                    primaryColor = NeonCyan
+                                    primaryColor = primaryColor
                                 )
                             }
                         }
                     }
 
                     uiState.successMessage?.let { message ->
-                        GlassCard(
-                            glowColor = NeonSuccess,
-                            secondaryGlowColor = NeonCyan,
-                            contentPadding = PaddingValues(16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = NeonSuccess,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Descarga completada",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = NeonSuccess
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = message,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextPrimary
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            uiState.lastDownloadedItem?.let { item ->
-                                NeonButton(
-                                    text = "Abrir archivo",
-                                    onClick = { openDownloadedFile(context, item) },
-                                    isOutlined = true,
-                                    leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    primaryColor = NeonSuccess,
-                                    secondaryColor = NeonCyan
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SuccessDownloadCard(
+                                message = message,
+                                downloadedItem = uiState.lastDownloadedItem,
+                                onOpen = { item -> openDownloadedFile(context, item) },
+                                onShare = { item -> shareDownloadedFile(context, item) },
+                                onDismiss = onDismissMessages
+                            )
                             NeonButton(
                                 text = "Listo",
                                 onClick = onClose,
-                                primaryColor = NeonCyan,
-                                secondaryColor = ElectricViolet
+                                primaryColor = primaryColor,
+                                secondaryColor = secondaryColor
                             )
                         }
                     }
@@ -461,21 +448,23 @@ private fun ShareOverlaySheet(
                             selectedMode = uiState.selectedMode,
                             selectedQuality = uiState.selectedQuality,
                             selectedAssetIds = uiState.selectedAssetIds,
+                            trimEnabled = uiState.trimEnabled,
+                            trimStartInput = uiState.trimStartInput,
+                            trimEndInput = uiState.trimEndInput,
                             isDownloading = uiState.isDownloading,
-                            downloadProgress = uiState.downloadProgress,
-                            downloadStatusText = uiState.downloadStatusText,
-                            etaSeconds = uiState.etaSeconds,
                             onModeSelected = onModeSelected,
                             onQualitySelected = onQualitySelected,
+                            onToggleTrim = onToggleTrim,
+                            onTrimStartChanged = onTrimStartChanged,
+                            onTrimEndChanged = onTrimEndChanged,
+                            onLoadFullPlaylist = onLoadFullPlaylist,
                             onToggleAssetSelection = onToggleAssetSelection,
                             onSelectAllAssets = onSelectAllAssets,
                             onClearAssetSelection = onClearAssetSelection,
                             onDownloadClick = { runDownloadWithPermissions(onDownloadClick) },
                             onDownloadSingleAsset = { asset ->
                                 runDownloadWithPermissions { onDownloadSingleAsset(asset) }
-                            },
-                            onCancelClick = onCancelDownloadClick,
-                            onMinimizeToBackground = onClose
+                            }
                         )
                     }
 

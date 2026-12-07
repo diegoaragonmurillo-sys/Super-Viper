@@ -1,5 +1,8 @@
 package com.diego.superviper.ui.navigation
 
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -21,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -34,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -45,17 +51,18 @@ import androidx.navigation.compose.rememberNavController
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.SharedLinkEvent
 import com.diego.superviper.SuperViperApp
+import com.diego.superviper.WidgetActionEvent
+import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.ui.components.CyberSpaceBackdrop
 import com.diego.superviper.ui.download.DownloadScreen
 import com.diego.superviper.ui.download.DownloadViewModel
 import com.diego.superviper.ui.history.HistoryScreen
 import com.diego.superviper.ui.history.HistoryViewModel
-import com.diego.superviper.ui.theme.DeepSpaceBackground
-import com.diego.superviper.ui.theme.ElectricViolet
-import com.diego.superviper.ui.theme.NeonCyan
-import com.diego.superviper.ui.theme.SurfaceDark
+import com.diego.superviper.ui.settings.SettingsScreen
+import com.diego.superviper.ui.settings.SettingsViewModel
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
 
 /**
  * Destinos principales del dock flotante de navegación.
@@ -74,21 +81,30 @@ enum class SuperViperDestination(
         route = "history",
         label = "Historial",
         icon = Icons.Rounded.History
+    ),
+    Settings(
+        route = "settings",
+        label = "Ajustes",
+        icon = Icons.Rounded.Tune
     )
 }
 
 /**
- * Contenedor principal con fondo espacial, dock flotante estilo cristal
- * y ViewModels compartidos entre pestañas.
+ * Contenedor principal con fondo personalizable, dock flotante estilo cristal
+ * y ViewModels compartidos entre Descargar, Historial y Ajustes.
  */
 @Composable
 fun SuperViperNav(
     app: SuperViperApp,
     engineState: EngineInitState,
+    appSettings: AppSettings,
     onRetryEngineInit: () -> Unit,
     sharedLinkEvent: SharedLinkEvent?,
-    onSharedLinkConsumed: (String) -> Unit
+    onSharedLinkConsumed: (String) -> Unit,
+    widgetActionEvent: WidgetActionEvent?,
+    onWidgetActionConsumed: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -99,9 +115,13 @@ fun SuperViperNav(
     val historyViewModel: HistoryViewModel = viewModel(
         factory = HistoryViewModel.factory(app)
     )
+    val settingsViewModel: SettingsViewModel = viewModel(
+        factory = SettingsViewModel.factory(app)
+    )
 
     val downloadUiState by downloadViewModel.uiState.collectAsStateWithLifecycle()
     val historyUiState by historyViewModel.uiState.collectAsStateWithLifecycle()
+    val settingsUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
 
     val navigateToTab: (SuperViperDestination) -> Unit = { destination ->
         navController.navigate(destination.route) {
@@ -122,7 +142,43 @@ fun SuperViperNav(
         onSharedLinkConsumed(event.id)
     }
 
-    CyberSpaceBackdrop {
+    LaunchedEffect(widgetActionEvent?.id) {
+        val action = widgetActionEvent ?: return@LaunchedEffect
+        when {
+            action.targetTab == SuperViperDestination.History.route -> {
+                if (currentRoute != SuperViperDestination.History.route) {
+                    navigateToTab(SuperViperDestination.History)
+                }
+            }
+            action.autoPasteAndAnalyze -> {
+                if (currentRoute != SuperViperDestination.Download.route) {
+                    navigateToTab(SuperViperDestination.Download)
+                }
+                delay(250L)
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val rawClip = clipboard?.primaryClip?.getItemAt(0)
+                    ?.coerceToText(context)?.toString().orEmpty()
+                val extractedUrl = app.downloaderRepository.extractUrl(rawClip)
+                if (!extractedUrl.isNullOrBlank()) {
+                    downloadViewModel.onSharedTextReceived(extractedUrl)
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Copia primero un enlace para analizarlo",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+        onWidgetActionConsumed(action.id)
+    }
+
+    CyberSpaceBackdrop(
+        backgroundPreset = appSettings.backgroundPreset,
+        customBackgroundPath = appSettings.customBackgroundPath,
+        customBackgroundVersion = appSettings.customBackgroundVersion,
+        backgroundDimAlpha = appSettings.backgroundDimAlpha
+    ) {
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
@@ -153,13 +209,18 @@ fun SuperViperNav(
                         onPasteAndAnalyze = downloadViewModel::pasteAndAnalyze,
                         onClear = downloadViewModel::onClear,
                         onAnalyzeClick = { downloadViewModel.analyzeUrl() },
+                        onLoadFullPlaylist = downloadViewModel::loadFullPlaylist,
                         onModeSelected = downloadViewModel::onModeSelected,
                         onQualitySelected = downloadViewModel::onQualitySelected,
+                        onToggleTrim = downloadViewModel::onToggleTrim,
+                        onTrimStartChanged = downloadViewModel::onTrimStartChanged,
+                        onTrimEndChanged = downloadViewModel::onTrimEndChanged,
                         onToggleAssetSelection = downloadViewModel::onToggleAssetSelection,
                         onSelectAllAssets = downloadViewModel::onSelectAllAssets,
                         onClearAssetSelection = downloadViewModel::onClearAssetSelection,
                         onDownloadClick = downloadViewModel::startDownload,
                         onDownloadSingleAsset = downloadViewModel::downloadSingleAsset,
+                        onRemoveQueuedItem = downloadViewModel::removeQueuedItem,
                         onCancelDownloadClick = downloadViewModel::cancelDownload,
                         onDismissMessages = downloadViewModel::dismissMessages,
                         onOpenHistoryTab = { navigateToTab(SuperViperDestination.History) }
@@ -172,11 +233,35 @@ fun SuperViperNav(
                         onUpdateYtDlp = historyViewModel::updateYtDlp,
                         onDismissUpdateMessage = historyViewModel::dismissUpdateMessage,
                         onRemoveItem = historyViewModel::removeItem,
+                        onRemoveMissingItems = historyViewModel::removeMissingItems,
+                        onRefreshMissing = { historyViewModel.refreshMissingFiles() },
                         onClearHistory = historyViewModel::clearHistory,
                         onReanalyzeUrl = { url ->
                             navigateToTab(SuperViperDestination.Download)
                             downloadViewModel.pasteAndAnalyze(url)
                         }
+                    )
+                }
+                composable(SuperViperDestination.Settings.route) {
+                    SettingsScreen(
+                        uiState = settingsUiState,
+                        engineState = engineState,
+                        onSelectPreset = settingsViewModel::setBackgroundPreset,
+                        onPickCustomBackground = settingsViewModel::saveCustomBackground,
+                        onClearCustomBackground = settingsViewModel::clearCustomBackground,
+                        onChangeBackgroundDim = settingsViewModel::setBackgroundDimAlpha,
+                        onSelectDefaultMode = settingsViewModel::setDefaultMode,
+                        onSelectDefaultQuality = settingsViewModel::setDefaultQuality,
+                        onToggleWifiOnly = settingsViewModel::setWifiOnly,
+                        onToggleEmbedAudioMetadata = settingsViewModel::setEmbedAudioMetadata,
+                        onToggleEmbedSubtitles = settingsViewModel::setEmbedSubtitles,
+                        onSavePlatformCookies = settingsViewModel::saveCookiesForPlatform,
+                        onClearAllCookies = settingsViewModel::clearAllCookies,
+                        onSelectYtDlpChannel = settingsViewModel::setYtDlpChannel,
+                        onUpdateYtDlp = settingsViewModel::updateYtDlp,
+                        onClearCache = settingsViewModel::clearCache,
+                        onRefreshDiagnostics = settingsViewModel::refreshLocalDiagnostics,
+                        onDismissBanner = settingsViewModel::dismissBanner
                     )
                 }
             }
@@ -190,12 +275,15 @@ private fun FloatingCyberNavBar(
     historyCount: Int,
     onNavigate: (SuperViperDestination) -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val dockShape = RoundedCornerShape(26.dp)
     val borderBrush = Brush.horizontalGradient(
         colors = listOf(
-            NeonCyan.copy(alpha = 0.55f),
-            ElectricViolet.copy(alpha = 0.55f),
-            NeonCyan.copy(alpha = 0.45f)
+            primaryColor.copy(alpha = 0.55f),
+            secondaryColor.copy(alpha = 0.55f),
+            primaryColor.copy(alpha = 0.45f)
         )
     )
 
@@ -203,16 +291,16 @@ private fun FloatingCyberNavBar(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(dockShape)
-                .background(SurfaceDark.copy(alpha = 0.92f))
+                .background(surfaceColor.copy(alpha = 0.92f))
                 .border(BorderStroke(1.2.dp, borderBrush), dockShape)
-                .padding(horizontal = 8.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 6.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SuperViperDestination.entries.forEach { destination ->
@@ -242,18 +330,22 @@ private fun FloatingDockItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val bgColor = MaterialTheme.colorScheme.background
+
     val pillBg by animateColorAsState(
-        targetValue = if (selected) NeonCyan.copy(alpha = 0.16f) else Color.Transparent,
+        targetValue = if (selected) primaryColor.copy(alpha = 0.16f) else Color.Transparent,
         animationSpec = tween(durationMillis = 220),
         label = "dock_pill_bg"
     )
     val pillBorder by animateColorAsState(
-        targetValue = if (selected) NeonCyan.copy(alpha = 0.6f) else Color.Transparent,
+        targetValue = if (selected) primaryColor.copy(alpha = 0.6f) else Color.Transparent,
         animationSpec = tween(durationMillis = 220),
         label = "dock_pill_border"
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) NeonCyan else TextSecondary,
+        targetValue = if (selected) primaryColor else TextSecondary,
         animationSpec = tween(durationMillis = 220),
         label = "dock_content_color"
     )
@@ -266,7 +358,7 @@ private fun FloatingDockItem(
             .background(pillBg)
             .border(1.dp, pillBorder, itemShape)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 12.dp),
+            .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -274,27 +366,29 @@ private fun FloatingDockItem(
             imageVector = destination.icon,
             contentDescription = destination.label,
             tint = contentColor,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(19.dp)
         )
-        Spacer(modifier = Modifier.width(7.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = destination.label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) TextPrimary else TextSecondary
+            color = if (selected) TextPrimary else TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         if (badgeCount > 0) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (selected) NeonCyan else ElectricViolet.copy(alpha = 0.85f))
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                    .background(if (selected) primaryColor else secondaryColor.copy(alpha = 0.85f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) DeepSpaceBackground else TextPrimary
+                    color = if (selected) bgColor else TextPrimary
                 )
             }
         }

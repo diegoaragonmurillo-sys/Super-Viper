@@ -34,8 +34,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +68,7 @@ import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
 import com.diego.superviper.ui.components.openDownloadedFile
+import com.diego.superviper.ui.components.shareDownloadedFile
 import com.diego.superviper.ui.theme.DeepSpaceBackground
 import com.diego.superviper.ui.theme.ElectricViolet
 import com.diego.superviper.ui.theme.NeonCyan
@@ -86,8 +90,8 @@ private enum class HistoryFilter(val label: String) {
 }
 
 /**
- * Pantalla de historial local de descargas con resumen de almacenamiento,
- * buscador, filtros por tipo, re-análisis de enlaces y actualización de yt-dlp.
+ * Pantalla de historial local de descargas con resumen, buscador, filtros,
+ * detección de archivos eliminados, compartir y re-análisis en 1 toque.
  */
 @Composable
 fun HistoryScreen(
@@ -96,14 +100,22 @@ fun HistoryScreen(
     onUpdateYtDlp: () -> Unit,
     onDismissUpdateMessage: () -> Unit,
     onRemoveItem: (String) -> Unit,
+    onRemoveMissingItems: () -> Unit,
+    onRefreshMissing: () -> Unit,
     onClearHistory: () -> Unit,
     onReanalyzeUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     var showClearDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(HistoryFilter.ALL) }
+
+    LaunchedEffect(Unit) {
+        onRefreshMissing()
+    }
 
     val filteredItems = remember(uiState.items, searchQuery, selectedFilter) {
         val trimmedQuery = searchQuery.trim()
@@ -125,7 +137,7 @@ fun HistoryScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            containerColor = SurfaceDark,
+            containerColor = MaterialTheme.colorScheme.surface,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
             title = {
@@ -158,7 +170,7 @@ fun HistoryScreen(
                 TextButton(onClick = { showClearDialog = false }) {
                     Text(
                         text = "Cancelar",
-                        color = NeonCyan,
+                        color = primaryColor,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -181,7 +193,7 @@ fun HistoryScreen(
                     Text(
                         text = "HISTORIAL",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = NeonCyan
+                        color = primaryColor
                     )
                     Text(
                         text = if (uiState.items.isEmpty()) {
@@ -208,7 +220,20 @@ fun HistoryScreen(
 
         if (uiState.items.isNotEmpty()) {
             item {
-                StorageSummaryCard(items = uiState.items)
+                StorageSummaryCard(
+                    items = uiState.items,
+                    primaryColor = primaryColor,
+                    secondaryColor = secondaryColor
+                )
+            }
+
+            if (uiState.missingItemIds.isNotEmpty()) {
+                item {
+                    MissingFilesBanner(
+                        missingCount = uiState.missingItemIds.size,
+                        onCleanMissing = onRemoveMissingItems
+                    )
+                }
             }
 
             item {
@@ -229,7 +254,7 @@ fun HistoryScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Search,
                                 contentDescription = null,
-                                tint = NeonCyan
+                                tint = primaryColor
                             )
                         },
                         trailingIcon = {
@@ -245,13 +270,13 @@ fun HistoryScreen(
                         },
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = SurfaceDark.copy(alpha = 0.85f),
-                            unfocusedContainerColor = SurfaceDark.copy(alpha = 0.7f),
-                            focusedBorderColor = NeonCyan,
-                            unfocusedBorderColor = NeonCyan.copy(alpha = 0.3f),
+                            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                            focusedBorderColor = primaryColor,
+                            unfocusedBorderColor = primaryColor.copy(alpha = 0.3f),
                             focusedTextColor = TextPrimary,
                             unfocusedTextColor = TextPrimary,
-                            cursorColor = NeonCyan
+                            cursorColor = primaryColor
                         )
                     )
 
@@ -274,8 +299,8 @@ fun HistoryScreen(
                                     uiState.items.count { it.mode == DownloadMode.IMAGE }
                             }
                             val accent = when (filter) {
-                                HistoryFilter.ALL -> NeonCyan
-                                HistoryFilter.VIDEO -> NeonCyan
+                                HistoryFilter.ALL -> primaryColor
+                                HistoryFilter.VIDEO -> primaryColor
                                 HistoryFilter.AUDIO -> NeonMagenta
                                 HistoryFilter.IMAGE -> NeonSuccess
                             }
@@ -291,14 +316,16 @@ fun HistoryScreen(
             }
         }
 
-        // Tarjeta de mantenimiento y actualización de yt-dlp
         item {
             EngineMaintenanceCard(
                 ytDlpVersion = uiState.ytDlpVersion,
+                channelLabel = uiState.ytDlpChannel.label,
                 engineReady = engineState is EngineInitState.Ready,
                 isUpdating = uiState.isUpdatingEngine,
                 updateMessage = uiState.engineUpdateMessage,
                 isError = uiState.engineUpdateIsError,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
                 onUpdateClick = onUpdateYtDlp,
                 onDismissMessage = onDismissUpdateMessage
             )
@@ -307,8 +334,8 @@ fun HistoryScreen(
         if (uiState.items.isEmpty()) {
             item {
                 GlassCard(
-                    glowColor = ElectricViolet,
-                    secondaryGlowColor = NeonCyan
+                    glowColor = secondaryColor,
+                    secondaryGlowColor = primaryColor
                 ) {
                     Column(
                         modifier = Modifier
@@ -319,7 +346,7 @@ fun HistoryScreen(
                         Icon(
                             imageVector = Icons.Rounded.History,
                             contentDescription = null,
-                            tint = NeonCyan,
+                            tint = primaryColor,
                             modifier = Modifier.size(44.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
@@ -342,8 +369,8 @@ fun HistoryScreen(
         } else if (filteredItems.isEmpty()) {
             item {
                 GlassCard(
-                    glowColor = ElectricViolet,
-                    secondaryGlowColor = NeonCyan
+                    glowColor = secondaryColor,
+                    secondaryGlowColor = primaryColor
                 ) {
                     Column(
                         modifier = Modifier
@@ -379,9 +406,12 @@ fun HistoryScreen(
                 items = filteredItems,
                 key = { it.id }
             ) { item ->
+                val isMissing = item.id in uiState.missingItemIds
                 HistoryItemCard(
                     item = item,
+                    isMissing = isMissing,
                     onOpenClick = { openDownloadedFile(context, item) },
+                    onShareClick = { shareDownloadedFile(context, item) },
                     onReanalyzeClick = {
                         if (item.sourceUrl.isNotBlank()) {
                             onReanalyzeUrl(item.sourceUrl)
@@ -395,7 +425,54 @@ fun HistoryScreen(
 }
 
 @Composable
-private fun StorageSummaryCard(items: List<DownloadItem>) {
+private fun MissingFilesBanner(
+    missingCount: Int,
+    onCleanMissing: () -> Unit
+) {
+    GlassCard(
+        glowColor = NeonError,
+        secondaryGlowColor = NeonError,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = NeonError,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = "$missingCount archivo(s) borrado(s) del dispositivo",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Limpiar",
+                style = MaterialTheme.typography.labelMedium,
+                color = NeonError,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(NeonError.copy(alpha = 0.14f))
+                    .border(1.dp, NeonError.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCleanMissing)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageSummaryCard(
+    items: List<DownloadItem>,
+    primaryColor: Color,
+    secondaryColor: Color
+) {
     val totalBytes = items.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
     val videoCount = items.count { it.mode == DownloadMode.VIDEO }
     val audioCount = items.count { it.mode == DownloadMode.AUDIO || it.mode == DownloadMode.AUDIO_M4A }
@@ -403,8 +480,8 @@ private fun StorageSummaryCard(items: List<DownloadItem>) {
     val totalSizeText = formatTotalStorage(totalBytes)
 
     GlassCard(
-        glowColor = ElectricViolet,
-        secondaryGlowColor = NeonCyan,
+        glowColor = secondaryColor,
+        secondaryGlowColor = primaryColor,
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -415,14 +492,14 @@ private fun StorageSummaryCard(items: List<DownloadItem>) {
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(ElectricViolet.copy(alpha = 0.16f))
-                    .border(1.dp, ElectricViolet.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+                    .background(secondaryColor.copy(alpha = 0.16f))
+                    .border(1.dp, secondaryColor.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Storage,
                     contentDescription = null,
-                    tint = NeonCyan,
+                    tint = primaryColor,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -486,16 +563,19 @@ private fun HistoryFilterChip(
 @Composable
 private fun EngineMaintenanceCard(
     ytDlpVersion: String?,
+    channelLabel: String,
     engineReady: Boolean,
     isUpdating: Boolean,
     updateMessage: String?,
     isError: Boolean,
+    primaryColor: Color,
+    secondaryColor: Color,
     onUpdateClick: () -> Unit,
     onDismissMessage: () -> Unit
 ) {
     GlassCard(
-        glowColor = NeonCyan,
-        secondaryGlowColor = ElectricViolet,
+        glowColor = primaryColor,
+        secondaryGlowColor = secondaryColor,
         contentPadding = PaddingValues(16.dp)
     ) {
         Row(
@@ -505,7 +585,7 @@ private fun EngineMaintenanceCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "MOTOR YT-DLP",
+                    text = "MOTOR YT-DLP ($channelLabel)",
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary
                 )
@@ -530,7 +610,9 @@ private fun EngineMaintenanceCard(
             isOutlined = true,
             isLoading = isUpdating,
             enabled = engineReady,
-            leadingIcon = Icons.Rounded.SystemUpdateAlt
+            leadingIcon = Icons.Rounded.SystemUpdateAlt,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor
         )
 
         AnimatedVisibility(visible = updateMessage != null) {
@@ -567,7 +649,9 @@ private fun EngineMaintenanceCard(
 @Composable
 private fun HistoryItemCard(
     item: DownloadItem,
+    isMissing: Boolean,
     onOpenClick: () -> Unit,
+    onShareClick: () -> Unit,
     onReanalyzeClick: () -> Unit,
     onRemoveClick: () -> Unit
 ) {
@@ -583,7 +667,7 @@ private fun HistoryItemCard(
     }
 
     GlassCard(
-        glowColor = badgeColor,
+        glowColor = if (isMissing) NeonError else badgeColor,
         secondaryGlowColor = ElectricViolet,
         contentPadding = PaddingValues(14.dp)
     ) {
@@ -646,13 +730,29 @@ private fun HistoryItemCard(
                         )
                     }
 
-                    Text(
-                        text = buildMetaLine(item),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (isMissing) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(NeonError.copy(alpha = 0.16f))
+                                .border(1.dp, NeonError.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "No encontrado",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NeonError
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = buildMetaLine(item),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -661,17 +761,38 @@ private fun HistoryItemCard(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             NeonButton(
                 text = "Abrir",
                 onClick = onOpenClick,
+                enabled = !isMissing,
                 isOutlined = true,
                 leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
                 primaryColor = badgeColor,
                 modifier = Modifier.weight(1f)
             )
+
+            IconButton(
+                onClick = onShareClick,
+                enabled = !isMissing,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(DeepSpaceBackground.copy(alpha = 0.7f))
+                    .border(
+                        1.dp,
+                        badgeColor.copy(alpha = if (isMissing) 0.18f else 0.45f),
+                        RoundedCornerShape(14.dp)
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "Compartir archivo",
+                    tint = if (isMissing) TextSecondary.copy(alpha = 0.4f) else badgeColor
+                )
+            }
 
             if (item.sourceUrl.isNotBlank()) {
                 IconButton(

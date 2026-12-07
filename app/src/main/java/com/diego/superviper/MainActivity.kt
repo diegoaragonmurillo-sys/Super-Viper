@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.ui.navigation.SuperViperNav
 import com.diego.superviper.ui.theme.SuperViperTheme
 import java.util.UUID
@@ -29,12 +30,22 @@ data class SharedLinkEvent(
 )
 
 /**
+ * Evento único originado desde los widgets de la pantalla de inicio.
+ */
+data class WidgetActionEvent(
+    val id: String = UUID.randomUUID().toString(),
+    val autoPasteAndAnalyze: Boolean = false,
+    val targetTab: String? = null
+)
+
+/**
  * Activity principal de Super_Viper. Configura modo edge-to-edge oscuro,
- * permiso de notificaciones para descargas en segundo plano y navegación Compose.
+ * tema personalizable, permiso de notificaciones, acciones de widgets y navegación Compose.
  */
 class MainActivity : ComponentActivity() {
 
     private var pendingSharedLink by mutableStateOf<SharedLinkEvent?>(null)
+    private var pendingWidgetAction by mutableStateOf<WidgetActionEvent?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -56,16 +67,26 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val engineState by app.initState.collectAsStateWithLifecycle()
+            val appSettings by app.settingsRepository.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = AppSettings()
+            )
 
-            SuperViperTheme {
+            SuperViperTheme(preset = appSettings.backgroundPreset) {
                 SuperViperNav(
                     app = app,
                     engineState = engineState,
+                    appSettings = appSettings,
                     onRetryEngineInit = { app.initializeEngine() },
                     sharedLinkEvent = pendingSharedLink,
                     onSharedLinkConsumed = { consumedId ->
                         if (pendingSharedLink?.id == consumedId) {
                             pendingSharedLink = null
+                        }
+                    },
+                    widgetActionEvent = pendingWidgetAction,
+                    onWidgetActionConsumed = { consumedId ->
+                        if (pendingWidgetAction?.id == consumedId) {
+                            pendingWidgetAction = null
                         }
                     }
                 )
@@ -81,6 +102,16 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+
+        val autoPaste = intent.getBooleanExtra(EXTRA_AUTO_PASTE_AND_ANALYZE, false)
+        val openTab = intent.getStringExtra(EXTRA_OPEN_TAB)
+        if (autoPaste || !openTab.isNullOrBlank()) {
+            pendingWidgetAction = WidgetActionEvent(
+                autoPasteAndAnalyze = autoPaste,
+                targetTab = openTab
+            )
+            return
+        }
 
         val prefillUrl = intent.getStringExtra(EXTRA_PREFILL_URL)
         if (!prefillUrl.isNullOrBlank()) {
@@ -111,5 +142,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_PREFILL_URL = "extra_prefill_url"
+        const val EXTRA_AUTO_PASTE_AND_ANALYZE = "extra_auto_paste_and_analyze"
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
     }
 }

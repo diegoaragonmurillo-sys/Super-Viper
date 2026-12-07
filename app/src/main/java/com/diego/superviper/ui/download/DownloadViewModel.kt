@@ -7,6 +7,7 @@ import com.diego.superviper.EngineInitState
 import com.diego.superviper.SuperViperApp
 import com.diego.superviper.data.downloader.DownloadCoordinator
 import com.diego.superviper.data.downloader.MediaDownloaderRepository
+import com.diego.superviper.data.settings.AppSettingsRepository
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.MediaAsset
 import com.diego.superviper.domain.model.VideoQuality
@@ -18,12 +19,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * ViewModel de la pantalla principal y de la hoja flotante para analizar y descargar enlaces.
+ * ViewModel de la pantalla principal y de la hoja flotante para analizar, recortar y encolar descargas.
  */
 class DownloadViewModel(
     private val engineState: StateFlow<EngineInitState>,
     private val downloaderRepository: MediaDownloaderRepository,
-    private val downloadCoordinator: DownloadCoordinator
+    private val downloadCoordinator: DownloadCoordinator,
+    private val settingsRepository: AppSettingsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DownloadUiState())
@@ -31,8 +33,27 @@ class DownloadViewModel(
 
     private var analyzeJob: Job? = null
     private var pendingSharedUrl: String? = null
+    private var defaultMode: DownloadMode = DownloadMode.VIDEO
+    private var defaultQuality: VideoQuality = VideoQuality.MAX
 
     init {
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { settings ->
+                defaultMode = settings.defaultMode
+                defaultQuality = settings.defaultQuality
+                _uiState.update { state ->
+                    if (!state.isDownloading && state.mediaInfo == null) {
+                        state.copy(
+                            selectedMode = settings.defaultMode,
+                            selectedQuality = settings.defaultQuality
+                        )
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+
         viewModelScope.launch {
             engineState.collect { state ->
                 if (state is EngineInitState.Ready && pendingSharedUrl != null) {
@@ -50,11 +71,13 @@ class DownloadViewModel(
                 _uiState.update { state ->
                     state.copy(
                         isDownloading = active.isDownloading,
+                        currentTaskTitle = active.currentTaskTitle,
                         downloadProgress = active.progress,
                         downloadStatusText = active.statusText,
                         etaSeconds = active.etaSeconds,
                         currentBatchIndex = active.currentBatchIndex,
                         totalBatchCount = active.totalBatchCount,
+                        queuedItems = active.queuedItems,
                         errorMessage = active.errorMessage
                             ?: if (active.isDownloading) null else state.errorMessage,
                         successMessage = active.successMessage
@@ -105,19 +128,27 @@ class DownloadViewModel(
     }
 
     fun onClear() {
-        if (_uiState.value.isDownloading) return
         analyzeJob?.cancel()
         downloadCoordinator.clearFeedback()
         _uiState.update {
-            DownloadUiState(
-                selectedMode = it.selectedMode,
-                selectedQuality = VideoQuality.MAX
+            it.copy(
+                urlInput = "",
+                selectedMode = defaultMode,
+                selectedQuality = defaultQuality,
+                isAnalyzing = false,
+                mediaInfo = null,
+                selectedAssetIds = emptySet(),
+                trimEnabled = false,
+                trimStartInput = "00:00",
+                trimEndInput = "",
+                errorMessage = null,
+                successMessage = null
             )
         }
     }
 
     fun onModeSelected(mode: DownloadMode) {
-        if (_uiState.value.isDownloading || mode == DownloadMode.IMAGE) return
+        if (mode == DownloadMode.IMAGE) return
         _uiState.update {
             it.copy(
                 selectedMode = mode,
@@ -128,7 +159,6 @@ class DownloadViewModel(
     }
 
     fun onQualitySelected(quality: VideoQuality) {
-        if (_uiState.value.isDownloading) return
         _uiState.update {
             it.copy(
                 selectedQuality = quality,
@@ -138,8 +168,24 @@ class DownloadViewModel(
         }
     }
 
+    fun onToggleTrim(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                trimEnabled = enabled,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun onTrimStartChanged(value: String) {
+        _uiState.update { it.copy(trimStartInput = value, errorMessage = null) }
+    }
+
+    fun onTrimEndChanged(value: String) {
+        _uiState.update { it.copy(trimEndInput = value, errorMessage = null) }
+    }
+
     fun onToggleAssetSelection(assetId: String) {
-        if (_uiState.value.isDownloading) return
         _uiState.update { state ->
             val next = if (assetId in state.selectedAssetIds) {
                 state.selectedAssetIds - assetId
@@ -154,7 +200,6 @@ class DownloadViewModel(
     }
 
     fun onSelectAllAssets() {
-        if (_uiState.value.isDownloading) return
         val allIds = _uiState.value.mediaInfo?.assets?.map { it.id }?.toSet().orEmpty()
         _uiState.update {
             it.copy(
@@ -165,7 +210,6 @@ class DownloadViewModel(
     }
 
     fun onClearAssetSelection() {
-        if (_uiState.value.isDownloading) return
         _uiState.update {
             it.copy(
                 selectedAssetIds = emptySet(),
@@ -192,17 +236,9 @@ class DownloadViewModel(
                 errorMessage = null,
                 successMessage = null,
                 mediaInfo = null,
-                selectedAssetIds = emptySet()
+                selectedAssetIds = emptySet(),
+                trimEnabled = false
             )
-        }
-
-        if (_uiState.value.isDownloading) {
-            _uiState.update {
-                it.copy(
-                    errorMessage = "Ya hay una descarga en curso. Espera a que termine o cancélala."
-                )
-            }
-            return
         }
 
         if (engineState.value is EngineInitState.Ready) {
@@ -213,10 +249,8 @@ class DownloadViewModel(
         }
     }
 
-    fun analyzeUrl(explicitUrl: String? = null) {
+    fun analyzeUrl(explicitUrl: String? = null, forcePlaylist: Boolean = false) {
         val currentState = _uiState.value
-        if (currentState.isDownloading) return
-
         val targetUrl = (explicitUrl ?: currentState.urlInput).trim()
         if (targetUrl.isBlank()) {
             _uiState.update {
@@ -250,22 +284,36 @@ class DownloadViewModel(
                     isAnalyzing = true,
                     mediaInfo = null,
                     selectedAssetIds = emptySet(),
+                    trimEnabled = false,
+                    trimStartInput = "00:00",
+                    trimEndInput = "",
                     errorMessage = null,
-                    successMessage = null,
-                    lastDownloadedItem = null
+                    successMessage = null
                 )
             }
 
-            val result = downloaderRepository.fetchMediaInfo(targetUrl)
+            val result = downloaderRepository.fetchMediaInfo(
+                rawUrl = targetUrl,
+                forcePlaylist = forcePlaylist
+            )
             result.fold(
                 onSuccess = { info ->
+                    val defaultEndText = if (info.durationSeconds > 0 && !info.isCarousel) {
+                        info.formattedDuration()
+                    } else {
+                        ""
+                    }
                     _uiState.update {
                         it.copy(
                             urlInput = info.sourceUrl,
                             isAnalyzing = false,
                             mediaInfo = info,
-                            selectedQuality = VideoQuality.MAX,
+                            selectedMode = defaultMode,
+                            selectedQuality = defaultQuality,
                             selectedAssetIds = info.assets.map { asset -> asset.id }.toSet(),
+                            trimEnabled = false,
+                            trimStartInput = "00:00",
+                            trimEndInput = defaultEndText,
                             errorMessage = null
                         )
                     }
@@ -285,12 +333,22 @@ class DownloadViewModel(
     }
 
     /**
-     * Descarga todos los elementos seleccionados (o el único elemento si no es carrusel).
+     * Expande toda la lista de reproducción cuando el enlace contiene parámetro list=.
+     */
+    fun loadFullPlaylist() {
+        val currentUrl = _uiState.value.mediaInfo?.sourceUrl ?: _uiState.value.urlInput
+        if (currentUrl.isNotBlank()) {
+            analyzeUrl(explicitUrl = currentUrl, forcePlaylist = true)
+        }
+    }
+
+    /**
+     * Encola los elementos seleccionados (o el elemento único) en la cola FIFO.
      */
     fun startDownload() {
         val currentState = _uiState.value
         val mediaInfo = currentState.mediaInfo ?: return
-        if (currentState.isDownloading || currentState.isAnalyzing) return
+        if (currentState.isAnalyzing) return
 
         val targets = if (mediaInfo.isCarousel) {
             mediaInfo.assets.filter { it.id in currentState.selectedAssetIds }
@@ -305,19 +363,55 @@ class DownloadViewModel(
             return
         }
 
-        launchAssetBatchDownload(targets)
+        var trimStartSec: Int? = null
+        var trimEndSec: Int? = null
+        if (!mediaInfo.isCarousel && mediaInfo.hasVideo && currentState.trimEnabled) {
+            val startParsed = parseTimeToSeconds(currentState.trimStartInput)
+            val endParsed = if (currentState.trimEndInput.isBlank()) {
+                null
+            } else {
+                parseTimeToSeconds(currentState.trimEndInput)
+            }
+
+            if (currentState.trimStartInput.isNotBlank() && startParsed == null) {
+                _uiState.update {
+                    it.copy(errorMessage = "Formato de inicio inválido. Usa mm:ss (ej. 00:15).")
+                }
+                return
+            }
+            if (currentState.trimEndInput.isNotBlank() && endParsed == null) {
+                _uiState.update {
+                    it.copy(errorMessage = "Formato de fin inválido. Usa mm:ss (ej. 01:30).")
+                }
+                return
+            }
+            val startVal = startParsed ?: 0
+            if (endParsed != null && endParsed <= startVal) {
+                _uiState.update {
+                    it.copy(errorMessage = "El tiempo final del recorte debe ser mayor al inicial.")
+                }
+                return
+            }
+            trimStartSec = startVal
+            trimEndSec = endParsed
+        }
+
+        enqueueTargets(targets, trimStartSec, trimEndSec)
     }
 
     /**
-     * Descarga un elemento puntual de un carrusel directamente.
+     * Encola un elemento individual desde un carrusel o playlist.
      */
     fun downloadSingleAsset(asset: MediaAsset) {
-        val currentState = _uiState.value
-        if (currentState.isDownloading || currentState.isAnalyzing) return
-        launchAssetBatchDownload(listOf(asset))
+        if (_uiState.value.isAnalyzing) return
+        enqueueTargets(listOf(asset), null, null)
     }
 
-    private fun launchAssetBatchDownload(targets: List<MediaAsset>) {
+    private fun enqueueTargets(
+        targets: List<MediaAsset>,
+        trimStartSeconds: Int?,
+        trimEndSeconds: Int?
+    ) {
         if (engineState.value !is EngineInitState.Ready) {
             _uiState.update {
                 it.copy(errorMessage = "El motor multimedia aún no está listo.")
@@ -326,11 +420,17 @@ class DownloadViewModel(
         }
 
         val currentState = _uiState.value
-        downloadCoordinator.startDownload(
+        downloadCoordinator.enqueueDownloads(
             targets = targets,
             mode = currentState.selectedMode,
-            quality = currentState.selectedQuality
+            quality = currentState.selectedQuality,
+            trimStartSeconds = trimStartSeconds,
+            trimEndSeconds = trimEndSeconds
         )
+    }
+
+    fun removeQueuedItem(taskId: String) {
+        downloadCoordinator.removeQueuedItem(taskId)
     }
 
     fun cancelDownload() {
@@ -347,6 +447,27 @@ class DownloadViewModel(
         }
     }
 
+    private fun parseTimeToSeconds(raw: String): Int? {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return null
+        val parts = cleaned.split(":")
+        return when (parts.size) {
+            1 -> parts[0].toIntOrNull()?.takeIf { it >= 0 }
+            2 -> {
+                val mins = parts[0].toIntOrNull() ?: return null
+                val secs = parts[1].toIntOrNull() ?: return null
+                if (mins < 0 || secs !in 0..59) null else mins * 60 + secs
+            }
+            3 -> {
+                val hrs = parts[0].toIntOrNull() ?: return null
+                val mins = parts[1].toIntOrNull() ?: return null
+                val secs = parts[2].toIntOrNull() ?: return null
+                if (hrs < 0 || mins !in 0..59 || secs !in 0..59) null else hrs * 3600 + mins * 60 + secs
+            }
+            else -> null
+        }
+    }
+
     companion object {
         fun factory(app: SuperViperApp): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
@@ -355,7 +476,8 @@ class DownloadViewModel(
                     return DownloadViewModel(
                         engineState = app.initState,
                         downloaderRepository = app.downloaderRepository,
-                        downloadCoordinator = app.downloadCoordinator
+                        downloadCoordinator = app.downloadCoordinator,
+                        settingsRepository = app.settingsRepository
                     ) as T
                 }
             }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.diego.superviper.data.history.DownloadHistoryRepository
+import com.diego.superviper.data.settings.AppSettingsRepository
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.MediaAsset
@@ -17,140 +18,285 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * Estado global de la descarga activa (compartido entre MainActivity, ShareSheetActivity y el Servicio).
+ * Resumen visible de una tarea pendiente en la cola de descargas.
+ */
+data class QueuedDownloadSummary(
+    val id: String,
+    val title: String,
+    val mode: DownloadMode
+)
+
+/**
+ * Estado global de la descarga activa y su cola FIFO.
  */
 data class ActiveDownloadState(
     val isDownloading: Boolean = false,
+    val currentTaskTitle: String = "",
     val progress: Float = 0f,
     val statusText: String = "",
     val etaSeconds: Long = -1L,
     val currentBatchIndex: Int = 0,
     val totalBatchCount: Int = 0,
+    val queuedItems: List<QueuedDownloadSummary> = emptyList(),
     val errorMessage: String? = null,
     val successMessage: String? = null,
     val lastDownloadedItem: DownloadItem? = null
 )
 
-/**
- * Lote de elementos en espera para ser ejecutado por DownloadForegroundService.
- */
-data class PendingDownloadBatch(
-    val targets: List<MediaAsset>,
+private data class QueuedDownloadTask(
+    val id: String = UUID.randomUUID().toString(),
+    val asset: MediaAsset,
     val mode: DownloadMode,
-    val quality: VideoQuality
+    val quality: VideoQuality,
+    val trimStartSeconds: Int? = null,
+    val trimEndSeconds: Int? = null
 )
 
 /**
- * Coordinador único de descargas que sincroniza el progreso entre la UI,
- * la hoja flotante al compartir y el servicio en primer plano.
+ * Coordinador único de descargas con cola FIFO real sincronizada entre MainActivity,
+ * ShareSheetActivity y DownloadForegroundService.
  */
 class DownloadCoordinator(
     private val appContext: Context,
     private val downloaderRepository: MediaDownloaderRepository,
-    private val historyRepository: DownloadHistoryRepository
+    private val historyRepository: DownloadHistoryRepository,
+    private val settingsRepository: AppSettingsRepository
 ) {
     private val coordinatorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _state = MutableStateFlow(ActiveDownloadState())
     val state: StateFlow<ActiveDownloadState> = _state.asStateFlow()
 
-    @Volatile
-    private var pendingBatch: PendingDownloadBatch? = null
+    private val queueLock = Any()
+    private val taskQueue = ArrayDeque<QueuedDownloadTask>()
 
     @Volatile
     private var activeProcessId: String? = null
 
+    @Volatile
+    private var isProcessingQueue = false
+
     private var downloadJob: Job? = null
+    private var totalQueuedInSession = 0
+    private var processedInSession = 0
 
     /**
-     * Inicia un lote de descarga mediante DownloadForegroundService (con fallback directo si falla).
+     * Encola elementos para descargar. Si ya hay una descarga en curso, se agregan al final sin interrumpirla.
+     */
+    fun enqueueDownloads(
+        targets: List<MediaAsset>,
+        mode: DownloadMode,
+        quality: VideoQuality,
+        trimStartSeconds: Int? = null,
+        trimEndSeconds: Int? = null
+    ) {
+        if (targets.isEmpty()) return
+
+        coordinatorScope.launch {
+            val settings = settingsRepository.settingsFlow.first()
+            if (settings.wifiOnly && !downloaderRepository.isOnWifi()) {
+                _state.update {
+                    it.copy(
+                        errorMessage = "Modo solo Wi-Fi activado. Conéctate a una red Wi-Fi o desactívalo en Ajustes."
+                    )
+                }
+                return@launch
+            }
+
+            val newTasks = targets.map { asset ->
+                val effectiveMode = if (asset.type == MediaAssetType.IMAGE) {
+                    DownloadMode.IMAGE
+                } else {
+                    mode
+                }
+                QueuedDownloadTask(
+                    asset = asset,
+                    mode = effectiveMode,
+                    quality = quality,
+                    trimStartSeconds = if (targets.size == 1 && asset.type == MediaAssetType.VIDEO) {
+                        trimStartSeconds
+                    } else {
+                        null
+                    },
+                    trimEndSeconds = if (targets.size == 1 && asset.type == MediaAssetType.VIDEO) {
+                        trimEndSeconds
+                    } else {
+                        null
+                    }
+                )
+            }
+
+            var shouldStartService = false
+            synchronized(queueLock) {
+                taskQueue.addAll(newTasks)
+                if (!isProcessingQueue) {
+                    processedInSession = 0
+                    totalQueuedInSession = taskQueue.size
+                    shouldStartService = true
+                } else {
+                    totalQueuedInSession += newTasks.size
+                }
+
+                _state.update { current ->
+                    current.copy(
+                        isDownloading = true,
+                        currentTaskTitle = if (shouldStartService) {
+                            newTasks.first().asset.title
+                        } else {
+                            current.currentTaskTitle
+                        },
+                        statusText = if (shouldStartService) {
+                            "Preparando descarga..."
+                        } else {
+                            current.statusText
+                        },
+                        currentBatchIndex = if (shouldStartService) 1 else current.currentBatchIndex,
+                        totalBatchCount = totalQueuedInSession,
+                        queuedItems = snapshotQueueLocked(),
+                        errorMessage = null,
+                        successMessage = null
+                    )
+                }
+            }
+
+            if (shouldStartService) {
+                val serviceIntent = Intent(appContext, DownloadForegroundService::class.java)
+                try {
+                    ContextCompat.startForegroundService(appContext, serviceIntent)
+                } catch (_: Exception) {
+                    executeBatch(
+                        onProgressNotification = { _, _, _, _ -> },
+                        onFinished = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Alias compatible para iniciar una descarga directa.
      */
     fun startDownload(
         targets: List<MediaAsset>,
         mode: DownloadMode,
         quality: VideoQuality
     ) {
-        if (targets.isEmpty() || _state.value.isDownloading) return
+        enqueueDownloads(targets = targets, mode = mode, quality = quality)
+    }
 
-        val total = targets.size
-        pendingBatch = PendingDownloadBatch(targets, mode, quality)
-
-        _state.value = ActiveDownloadState(
-            isDownloading = true,
-            progress = 0f,
-            statusText = when {
-                total > 1 -> "Preparando descarga 1 de $total..."
-                targets.first().type == MediaAssetType.IMAGE -> "Preparando imagen..."
-                else -> "Preparando descarga..."
-            },
-            etaSeconds = -1L,
-            currentBatchIndex = 1,
-            totalBatchCount = total
-        )
-
-        val serviceIntent = Intent(appContext, DownloadForegroundService::class.java)
-        try {
-            ContextCompat.startForegroundService(appContext, serviceIntent)
-        } catch (_: Exception) {
-            // Fallback seguro si el sistema restringe iniciar el servicio en primer plano
-            executeBatch(
-                onProgressNotification = { _, _, _, _ -> },
-                onFinished = { _, _, _ -> }
-            )
+    /**
+     * Elimina una tarea pendiente de la cola antes de que comience.
+     */
+    fun removeQueuedItem(taskId: String) {
+        synchronized(queueLock) {
+            val removed = taskQueue.removeAll { it.id == taskId }
+            if (removed) {
+                totalQueuedInSession = (totalQueuedInSession - 1).coerceAtLeast(processedInSession + 1)
+                _state.update {
+                    it.copy(
+                        totalBatchCount = totalQueuedInSession,
+                        queuedItems = snapshotQueueLocked()
+                    )
+                }
+            }
         }
     }
 
     /**
-     * Ejecuta el lote pendiente secuencialmente, reportando progreso al estado y a la notificación.
+     * Procesa secuencialmente todas las tareas de la cola FIFO hasta vaciarla.
      */
     fun executeBatch(
         onProgressNotification: (title: String, text: String, progressPercent: Int, indeterminate: Boolean) -> Unit,
         onFinished: (successText: String?, errorText: String?, lastItem: DownloadItem?) -> Unit
     ) {
-        val batch = pendingBatch
-        if (batch == null) {
-            onFinished(null, null, null)
-            return
+        synchronized(queueLock) {
+            if (isProcessingQueue) return
+            if (taskQueue.isEmpty()) {
+                onFinished(null, null, null)
+                return
+            }
+            isProcessingQueue = true
         }
-        pendingBatch = null
 
         downloadJob?.cancel()
         downloadJob = coordinatorScope.launch {
-            val targets = batch.targets
-            val total = targets.size
             val completedItems = mutableListOf<DownloadItem>()
+            var lastError: String? = null
 
             try {
-                for ((index, asset) in targets.withIndex()) {
+                while (true) {
+                    val nextTask: QueuedDownloadTask?
+                    val currentIndex: Int
+                    val currentTotal: Int
+                    val remainingSnapshot: List<QueuedDownloadSummary>
+
+                    synchronized(queueLock) {
+                        nextTask = taskQueue.removeFirstOrNull()
+                        if (nextTask == null) {
+                            currentIndex = processedInSession
+                            currentTotal = totalQueuedInSession
+                            remainingSnapshot = emptyList()
+                        } else {
+                            processedInSession++
+                            currentIndex = processedInSession
+                            currentTotal = totalQueuedInSession
+                            remainingSnapshot = snapshotQueueLocked()
+                        }
+                    }
+
+                    if (nextTask == null) break
+
+                    val settings = settingsRepository.settingsFlow.first()
                     val processId = UUID.randomUUID().toString()
                     activeProcessId = processId
 
-                    val itemTitle = asset.title
+                    _state.update {
+                        it.copy(
+                            isDownloading = true,
+                            currentTaskTitle = nextTask.asset.title,
+                            currentBatchIndex = currentIndex,
+                            totalBatchCount = currentTotal,
+                            queuedItems = remainingSnapshot
+                        )
+                    }
+
                     val result = downloaderRepository.downloadAsset(
-                        asset = asset,
-                        videoOrAudioMode = batch.mode,
-                        videoQuality = batch.quality,
-                        processId = processId
+                        asset = nextTask.asset,
+                        videoOrAudioMode = nextTask.mode,
+                        videoQuality = nextTask.quality,
+                        processId = processId,
+                        trimStartSeconds = nextTask.trimStartSeconds,
+                        trimEndSeconds = nextTask.trimEndSeconds,
+                        embedAudioMetadata = settings.embedAudioMetadata,
+                        embedSubtitles = settings.embedSubtitles
                     ) { itemProgress, eta, statusText ->
+                        val totalNow: Int
+                        val queuedNow: List<QueuedDownloadSummary>
+                        synchronized(queueLock) {
+                            totalNow = totalQueuedInSession.coerceAtLeast(currentIndex)
+                            queuedNow = snapshotQueueLocked()
+                        }
+
                         val normalizedItem = if (itemProgress >= 0f) {
                             itemProgress.coerceIn(0f, 1f)
                         } else {
                             0f
                         }
-                        val overallProgress = if (total > 1) {
-                            ((index + normalizedItem) / total.toFloat()).coerceIn(0f, 1f)
+                        val overallProgress = if (totalNow > 1) {
+                            (((currentIndex - 1) + normalizedItem) / totalNow.toFloat()).coerceIn(0f, 1f)
                         } else if (itemProgress >= 0f) {
                             normalizedItem
                         } else {
                             _state.value.progress
                         }
-                        val label = if (total > 1) {
-                            "$statusText (${index + 1} de $total)"
+                        val label = if (totalNow > 1) {
+                            "$statusText ($currentIndex de $totalNow)"
                         } else {
                             statusText
                         }
@@ -158,73 +304,114 @@ class DownloadCoordinator(
                         _state.update { state ->
                             state.copy(
                                 isDownloading = true,
+                                currentTaskTitle = nextTask.asset.title,
                                 progress = overallProgress,
                                 statusText = label,
-                                etaSeconds = if (total == 1) eta else -1L,
-                                currentBatchIndex = index + 1,
-                                totalBatchCount = total
+                                etaSeconds = if (totalNow == 1) eta else -1L,
+                                currentBatchIndex = currentIndex,
+                                totalBatchCount = totalNow,
+                                queuedItems = queuedNow
                             )
                         }
 
                         val percent = (overallProgress * 100f).toInt().coerceIn(0, 100)
                         val indeterminate = itemProgress < 0f && overallProgress <= 0f
-                        onProgressNotification(itemTitle, label, percent, indeterminate)
+                        onProgressNotification(nextTask.asset.title, label, percent, indeterminate)
                     }
 
                     activeProcessId = null
 
                     val downloaded = result.getOrElse { error ->
-                        val errorMsg = error.message ?: "No se pudo completar la descarga."
-                        _state.update {
-                            it.copy(
-                                isDownloading = false,
-                                progress = 0f,
-                                statusText = "",
-                                etaSeconds = -1L,
-                                currentBatchIndex = 0,
-                                totalBatchCount = 0,
-                                errorMessage = errorMsg,
-                                successMessage = null
-                            )
+                        lastError = error.message ?: "No se pudo completar la descarga."
+                        synchronized(queueLock) {
+                            taskQueue.clear()
                         }
-                        onFinished(null, errorMsg, null)
-                        return@launch
+                        break
                     }
 
                     historyRepository.addItem(downloaded)
                     completedItems.add(downloaded)
                 }
 
-                val lastItem = completedItems.lastOrNull()
-                val summary = buildSuccessSummary(completedItems)
-                _state.update {
-                    it.copy(
-                        isDownloading = false,
-                        progress = 1f,
-                        statusText = "Completado",
-                        etaSeconds = -1L,
-                        currentBatchIndex = 0,
-                        totalBatchCount = 0,
-                        successMessage = summary,
-                        lastDownloadedItem = lastItem,
-                        errorMessage = null
-                    )
+                synchronized(queueLock) {
+                    isProcessingQueue = false
+                    processedInSession = 0
+                    totalQueuedInSession = 0
                 }
-                onFinished(summary, null, lastItem)
+
+                if (lastError != null) {
+                    _state.update {
+                        it.copy(
+                            isDownloading = false,
+                            currentTaskTitle = "",
+                            progress = 0f,
+                            statusText = "",
+                            etaSeconds = -1L,
+                            currentBatchIndex = 0,
+                            totalBatchCount = 0,
+                            queuedItems = emptyList(),
+                            errorMessage = lastError,
+                            successMessage = null
+                        )
+                    }
+                    onFinished(null, lastError, completedItems.lastOrNull())
+                } else if (completedItems.isNotEmpty()) {
+                    val lastItem = completedItems.last()
+                    val summary = buildSuccessSummary(completedItems)
+                    _state.update {
+                        it.copy(
+                            isDownloading = false,
+                            currentTaskTitle = "",
+                            progress = 1f,
+                            statusText = "Completado",
+                            etaSeconds = -1L,
+                            currentBatchIndex = 0,
+                            totalBatchCount = 0,
+                            queuedItems = emptyList(),
+                            successMessage = summary,
+                            lastDownloadedItem = lastItem,
+                            errorMessage = null
+                        )
+                    }
+                    onFinished(summary, null, lastItem)
+                } else {
+                    _state.update {
+                        it.copy(
+                            isDownloading = false,
+                            currentTaskTitle = "",
+                            queuedItems = emptyList()
+                        )
+                    }
+                    onFinished(null, null, null)
+                }
             } catch (e: CancellationException) {
+                synchronized(queueLock) {
+                    isProcessingQueue = false
+                    taskQueue.clear()
+                    processedInSession = 0
+                    totalQueuedInSession = 0
+                }
                 onFinished(null, null, null)
                 throw e
             } finally {
                 activeProcessId = null
+                synchronized(queueLock) {
+                    isProcessingQueue = false
+                }
             }
         }
     }
 
     /**
-     * Cancela el proceso de descarga activo.
+     * Cancela el proceso activo y vacía la cola pendiente.
      */
     fun cancelDownload() {
-        pendingBatch = null
+        synchronized(queueLock) {
+            taskQueue.clear()
+            isProcessingQueue = false
+            processedInSession = 0
+            totalQueuedInSession = 0
+        }
         val processId = activeProcessId
         if (processId != null) {
             downloaderRepository.cancelDownload(processId)
@@ -234,11 +421,13 @@ class DownloadCoordinator(
         _state.update {
             it.copy(
                 isDownloading = false,
+                currentTaskTitle = "",
                 progress = 0f,
                 statusText = "",
                 etaSeconds = -1L,
                 currentBatchIndex = 0,
                 totalBatchCount = 0,
+                queuedItems = emptyList(),
                 errorMessage = "Descarga cancelada.",
                 successMessage = null
             )
@@ -253,6 +442,16 @@ class DownloadCoordinator(
             it.copy(
                 errorMessage = null,
                 successMessage = null
+            )
+        }
+    }
+
+    private fun snapshotQueueLocked(): List<QueuedDownloadSummary> {
+        return taskQueue.map { task ->
+            QueuedDownloadSummary(
+                id = task.id,
+                title = task.asset.title,
+                mode = task.mode
             )
         }
     }

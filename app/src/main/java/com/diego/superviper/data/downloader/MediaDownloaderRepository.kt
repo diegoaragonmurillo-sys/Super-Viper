@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
+import com.diego.superviper.data.settings.CookieManagerHelper
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.EngineUpdateResult
@@ -18,6 +19,7 @@ import com.diego.superviper.domain.model.MediaAsset
 import com.diego.superviper.domain.model.MediaAssetType
 import com.diego.superviper.domain.model.MediaInfo
 import com.diego.superviper.domain.model.VideoQuality
+import com.diego.superviper.domain.model.YtDlpChannel
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLException
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -78,9 +80,23 @@ class MediaDownloaderRepository(
     }
 
     /**
-     * Analiza un enlace en 3 niveles: imagen directa -> yt-dlp (video/carrusel/fotos) -> OpenGraph web.
+     * Comprueba si el dispositivo está conectado actualmente mediante Wi-Fi.
      */
-    suspend fun fetchMediaInfo(rawUrl: String): Result<MediaInfo> = withContext(Dispatchers.IO) {
+    fun isOnWifi(): Boolean {
+        val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    /**
+     * Analiza un enlace en 3 niveles: imagen directa -> yt-dlp (video/carrusel/playlist) -> OpenGraph web.
+     */
+    suspend fun fetchMediaInfo(
+        rawUrl: String,
+        forcePlaylist: Boolean = false
+    ): Result<MediaInfo> = withContext(Dispatchers.IO) {
         val cleanUrl = extractUrl(rawUrl)
         if (cleanUrl == null || !isValidUrl(cleanUrl)) {
             return@withContext Result.failure(
@@ -122,19 +138,21 @@ class MediaDownloaderRepository(
             )
         }
 
-        // Nivel 2: Análisis con yt-dlp soportando carruseles y publicaciones sin video
+        // Nivel 2: Análisis con yt-dlp soportando carruseles, playlists y publicaciones sin video
         var ytdlpFailure: Exception? = null
         try {
-            val allowPlaylist = !isSingleYouTubeVideoUrl(cleanUrl)
+            val isSingleYouTube = isSingleYouTubeVideoUrl(cleanUrl)
+            val allowPlaylist = forcePlaylist || !isSingleYouTube
             val request = buildBaseRequest(cleanUrl, allowPlaylist = allowPlaylist).apply {
                 addOption("--dump-single-json")
                 addOption("--ignore-no-formats-error")
                 if (allowPlaylist) {
-                    addOption("--playlist-end", MAX_CAROUSEL_ITEMS.toString())
+                    addOption("--playlist-end", if (forcePlaylist) "30" else MAX_CAROUSEL_ITEMS.toString())
                 }
             }
             val response = YoutubeDL.getInstance().execute(request)
-            val parsedInfo = parseYtDlpDumpJson(cleanUrl, response.out)
+            val hasListParam = !forcePlaylist && isSingleYouTube && hasPlaylistQueryParam(cleanUrl)
+            val parsedInfo = parseYtDlpDumpJson(cleanUrl, response.out, hasPlaylistParam = hasListParam)
             if (parsedInfo != null && parsedInfo.assets.isNotEmpty()) {
                 return@withContext Result.success(parsedInfo)
             }
@@ -158,13 +176,17 @@ class MediaDownloaderRepository(
     }
 
     /**
-     * Descarga un elemento individual (imagen o video/audio) reportando progreso.
+     * Descarga un elemento individual (imagen o video/audio) con soporte de trim, portada y subtítulos.
      */
     suspend fun downloadAsset(
         asset: MediaAsset,
         videoOrAudioMode: DownloadMode,
         videoQuality: VideoQuality,
         processId: String,
+        trimStartSeconds: Int? = null,
+        trimEndSeconds: Int? = null,
+        embedAudioMetadata: Boolean = true,
+        embedSubtitles: Boolean = false,
         onProgress: (progress: Float, etaSeconds: Long, statusText: String) -> Unit
     ): Result<DownloadItem> = withContext(Dispatchers.IO) {
         if (!hasNetworkConnection()) {
@@ -183,7 +205,18 @@ class MediaDownloaderRepository(
                 } else {
                     videoOrAudioMode
                 }
-                downloadVideoOrAudioAsset(asset, effectiveMode, videoQuality, tempDir, processId, onProgress)
+                downloadVideoOrAudioAsset(
+                    asset = asset,
+                    mode = effectiveMode,
+                    videoQuality = videoQuality,
+                    tempDir = tempDir,
+                    processId = processId,
+                    trimStartSeconds = trimStartSeconds,
+                    trimEndSeconds = trimEndSeconds,
+                    embedAudioMetadata = embedAudioMetadata,
+                    embedSubtitles = embedSubtitles,
+                    onProgress = onProgress
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -275,6 +308,10 @@ class MediaDownloaderRepository(
         videoQuality: VideoQuality,
         tempDir: File,
         processId: String,
+        trimStartSeconds: Int?,
+        trimEndSeconds: Int?,
+        embedAudioMetadata: Boolean,
+        embedSubtitles: Boolean,
         onProgress: (progress: Float, etaSeconds: Long, statusText: String) -> Unit
     ): Result<DownloadItem> {
         val allowPlaylist = asset.playlistIndex != null
@@ -284,6 +321,14 @@ class MediaDownloaderRepository(
             }
             // Nombre temporal seguro sin emojis ni caracteres especiales
             addOption("-o", "${tempDir.absolutePath}/media.%(ext)s")
+
+            if (trimStartSeconds != null || trimEndSeconds != null) {
+                val startStr = trimStartSeconds?.let(::formatSectionTime) ?: "0"
+                val endStr = trimEndSeconds?.let(::formatSectionTime) ?: "inf"
+                addOption("--download-sections", "*$startStr-$endStr")
+                addOption("--force-keyframes-at-cuts")
+            }
+
             when (mode) {
                 DownloadMode.VIDEO -> {
                     val formatSelector = videoQuality.maxHeight?.let { maxH ->
@@ -291,18 +336,32 @@ class MediaDownloaderRepository(
                     } ?: "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
                     addOption("-f", formatSelector)
                     addOption("--merge-output-format", "mp4")
+                    if (embedSubtitles) {
+                        addOption("--write-subs")
+                        addOption("--write-auto-subs")
+                        addOption("--sub-langs", "es.*,en.*")
+                        addOption("--embed-subs")
+                    }
                 }
                 DownloadMode.AUDIO -> {
                     addOption("-f", "bestaudio/best")
                     addOption("-x")
                     addOption("--audio-format", "mp3")
                     addOption("--audio-quality", "0")
+                    if (embedAudioMetadata) {
+                        addOption("--embed-thumbnail")
+                        addOption("--add-metadata")
+                    }
                 }
                 DownloadMode.AUDIO_M4A -> {
                     addOption("-f", "bestaudio[ext=m4a]/bestaudio/best")
                     addOption("-x")
                     addOption("--audio-format", "m4a")
                     addOption("--audio-quality", "0")
+                    if (embedAudioMetadata) {
+                        addOption("--embed-thumbnail")
+                        addOption("--add-metadata")
+                    }
                 }
                 DownloadMode.IMAGE -> Unit
             }
@@ -371,19 +430,22 @@ class MediaDownloaderRepository(
     }
 
     /**
-     * Actualiza yt-dlp al último lanzamiento estable disponible.
+     * Actualiza yt-dlp en el canal seleccionado (Estable o Nocturno).
      */
-    suspend fun updateYtDlp(): EngineUpdateResult = withContext(Dispatchers.IO) {
+    suspend fun updateYtDlp(
+        channel: YtDlpChannel = YtDlpChannel.STABLE
+    ): EngineUpdateResult = withContext(Dispatchers.IO) {
         if (!hasNetworkConnection()) {
             return@withContext EngineUpdateResult.Failed(
                 "No hay conexión a internet para buscar actualizaciones."
             )
         }
         try {
-            val status = YoutubeDL.getInstance().updateYoutubeDL(
-                appContext,
-                YoutubeDL.UpdateChannel.STABLE
-            )
+            val ytChannel = when (channel) {
+                YtDlpChannel.STABLE -> YoutubeDL.UpdateChannel.STABLE
+                YtDlpChannel.NIGHTLY -> YoutubeDL.UpdateChannel.NIGHTLY
+            }
+            val status = YoutubeDL.getInstance().updateYoutubeDL(appContext, ytChannel)
             val version = getCurrentVersion()
             when (status) {
                 YoutubeDL.UpdateStatus.DONE -> EngineUpdateResult.Updated(version)
@@ -400,6 +462,27 @@ class MediaDownloaderRepository(
     }
 
     /**
+     * Calcula el tamaño total ocupado por la caché de yt-dlp, miniaturas y temporales.
+     */
+    fun calculateCacheSizeBytes(): Long = runCatching {
+        appContext.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+
+    /**
+     * Limpia archivos temporales, caché de yt-dlp e image_cache devolviendo bytes liberados.
+     */
+    suspend fun clearCache(): Long = withContext(Dispatchers.IO) {
+        val before = calculateCacheSizeBytes()
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { child ->
+                child.deleteRecursively()
+            }
+        }
+        val after = calculateCacheSizeBytes()
+        (before - after).coerceAtLeast(0L)
+    }
+
+    /**
      * Devuelve la versión instalada actualmente de yt-dlp, o la versión integrada por defecto.
      */
     fun getCurrentVersion(): String = runCatching {
@@ -407,10 +490,11 @@ class MediaDownloaderRepository(
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: "2025.11.12 (integrada)"
 
     /**
-     * Construye una petición base con caché persistente y soporte EJS para QuickJS.
+     * Construye una petición base con caché persistente, soporte EJS y cookies locales si existen.
      */
     private fun buildBaseRequest(url: String, allowPlaylist: Boolean): YoutubeDLRequest {
         val ytdlpCacheDir = File(appContext.cacheDir, "ytdlp_cache").apply { mkdirs() }
+        val cookiesFile = CookieManagerHelper.getCookiesFile(appContext)
         return YoutubeDLRequest(url).apply {
             if (!allowPlaylist) {
                 addOption("--no-playlist")
@@ -418,7 +502,27 @@ class MediaDownloaderRepository(
             addOption("--cache-dir", ytdlpCacheDir.absolutePath)
             addOption("--remote-components", "ejs:github")
             addOption("--socket-timeout", "20")
+            if (cookiesFile != null) {
+                addOption("--cookies", cookiesFile.absolutePath)
+            }
         }
+    }
+
+    private fun formatSectionTime(totalSeconds: Int): String {
+        val clamped = totalSeconds.coerceAtLeast(0)
+        val hours = clamped / 3600
+        val minutes = (clamped % 3600) / 60
+        val seconds = clamped % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(minutes, seconds)
+        }
+    }
+
+    private fun hasPlaylistQueryParam(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        return !uri.getQueryParameter("list").isNullOrBlank()
     }
 
     private fun isSingleYouTubeVideoUrl(url: String): Boolean {
@@ -434,7 +538,11 @@ class MediaDownloaderRepository(
         return false
     }
 
-    private fun parseYtDlpDumpJson(cleanUrl: String, rawOutput: String): MediaInfo? {
+    private fun parseYtDlpDumpJson(
+        cleanUrl: String,
+        rawOutput: String,
+        hasPlaylistParam: Boolean = false
+    ): MediaInfo? {
         val start = rawOutput.indexOf('{')
         val end = rawOutput.lastIndexOf('}')
         if (start == -1 || end <= start) return null
@@ -493,7 +601,8 @@ class MediaDownloaderRepository(
             durationSeconds = totalDuration,
             uploader = rootUploader,
             siteName = rootSite,
-            assets = assets
+            assets = assets,
+            hasPlaylistParam = hasPlaylistParam
         )
     }
 
