@@ -36,7 +36,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -62,12 +64,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.data.settings.CookiePlatform
+import com.diego.superviper.data.updater.AppUpdateRepository
 import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.VideoQuality
 import com.diego.superviper.domain.model.YtDlpChannel
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
+import com.diego.superviper.ui.components.openExternalUrl
 import com.diego.superviper.ui.theme.DeepSpaceBackground
 import com.diego.superviper.ui.theme.NeonError
 import com.diego.superviper.ui.theme.NeonMagenta
@@ -101,9 +105,12 @@ fun SettingsScreen(
     onUpdateYtDlp: () -> Unit,
     onClearCache: () -> Unit,
     onRefreshDiagnostics: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val settings = uiState.settings
@@ -487,6 +494,75 @@ fun SettingsScreen(
                 primaryColor = secondaryColor,
                 secondaryColor = primaryColor
             )
+        }
+
+        // 5. Actualizaciones de Super_Viper (GitHub Releases)
+        GlassCard(
+            glowColor = if (uiState.availableAppUpdate != null) NeonSuccess else secondaryColor,
+            secondaryGlowColor = primaryColor
+        ) {
+            SectionTitle(
+                icon = Icons.Rounded.SystemUpdate,
+                title = "ACTUALIZACIONES DE LA APP",
+                accent = if (uiState.availableAppUpdate != null) NeonSuccess else secondaryColor
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Versión instalada: v${uiState.appVersionName} (build ${uiState.appVersionCode})",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            uiState.availableAppUpdate?.let { update ->
+                Spacer(modifier = Modifier.height(12.dp))
+                NeonButton(
+                    text = "Instalar v${update.latestVersion}",
+                    onClick = onOpenUpdateDialog,
+                    leadingIcon = Icons.Rounded.NewReleases,
+                    primaryColor = NeonSuccess,
+                    secondaryColor = primaryColor
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            NeonButton(
+                text = if (uiState.isCheckingAppUpdate) {
+                    "Buscando actualización..."
+                } else {
+                    "Buscar actualizaciones"
+                },
+                onClick = onCheckAppUpdate,
+                isOutlined = true,
+                isLoading = uiState.isCheckingAppUpdate,
+                leadingIcon = Icons.Rounded.SystemUpdate,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor
+            )
+
+            AnimatedVisibility(visible = uiState.appUpdateMessage != null) {
+                uiState.appUpdateMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (uiState.appUpdateIsError) NeonError else NeonSuccess,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            androidx.compose.material3.TextButton(
+                onClick = { openExternalUrl(context, AppUpdateRepository.RELEASES_PAGE_URL) },
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Text(
+                    text = "Ver Releases en GitHub",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = primaryColor
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))

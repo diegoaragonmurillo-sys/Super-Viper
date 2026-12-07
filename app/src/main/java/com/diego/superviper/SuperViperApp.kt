@@ -6,6 +6,7 @@ import com.diego.superviper.data.downloader.DownloadCoordinator
 import com.diego.superviper.data.downloader.MediaDownloaderRepository
 import com.diego.superviper.data.history.DownloadHistoryRepository
 import com.diego.superviper.data.settings.AppSettingsRepository
+import com.diego.superviper.data.updater.AppUpdateRepository
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,10 @@ class SuperViperApp : Application() {
 
     val settingsRepository: AppSettingsRepository by lazy {
         AppSettingsRepository(this)
+    }
+
+    val updateRepository: AppUpdateRepository by lazy {
+        AppUpdateRepository(this)
     }
 
     val downloadCoordinator: DownloadCoordinator by lazy {

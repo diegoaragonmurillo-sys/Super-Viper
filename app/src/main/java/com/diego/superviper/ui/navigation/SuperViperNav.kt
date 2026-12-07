@@ -53,6 +53,7 @@ import com.diego.superviper.SharedLinkEvent
 import com.diego.superviper.SuperViperApp
 import com.diego.superviper.WidgetActionEvent
 import com.diego.superviper.domain.model.AppSettings
+import com.diego.superviper.ui.components.AppUpdateDialog
 import com.diego.superviper.ui.components.CyberSpaceBackdrop
 import com.diego.superviper.ui.download.DownloadScreen
 import com.diego.superviper.ui.download.DownloadViewModel
@@ -185,6 +186,7 @@ fun SuperViperNav(
                 FloatingCyberNavBar(
                     currentRoute = currentRoute,
                     historyCount = historyUiState.items.size,
+                    hasAppUpdate = settingsUiState.availableAppUpdate != null,
                     onNavigate = navigateToTab
                 )
             }
@@ -261,9 +263,23 @@ fun SuperViperNav(
                         onUpdateYtDlp = settingsViewModel::updateYtDlp,
                         onClearCache = settingsViewModel::clearCache,
                         onRefreshDiagnostics = settingsViewModel::refreshLocalDiagnostics,
+                        onCheckAppUpdate = { settingsViewModel.checkForAppUpdate(silent = false) },
+                        onOpenUpdateDialog = settingsViewModel::openUpdateDialog,
                         onDismissBanner = settingsViewModel::dismissBanner
                     )
                 }
+            }
+        }
+
+        if (settingsUiState.showUpdateDialog) {
+            settingsUiState.availableAppUpdate?.let { updateInfo ->
+                AppUpdateDialog(
+                    updateInfo = updateInfo,
+                    downloadState = settingsUiState.appUpdateDownloadState,
+                    onStartDownload = settingsViewModel::startAppUpdateDownload,
+                    onCancelDownload = settingsViewModel::cancelAppUpdateDownload,
+                    onDismiss = settingsViewModel::dismissUpdateDialog
+                )
             }
         }
     }
@@ -273,6 +289,7 @@ fun SuperViperNav(
 private fun FloatingCyberNavBar(
     currentRoute: String?,
     historyCount: Int,
+    hasAppUpdate: Boolean,
     onNavigate: (SuperViperDestination) -> Unit
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -314,6 +331,7 @@ private fun FloatingCyberNavBar(
                     destination = destination,
                     selected = selected,
                     badgeCount = badgeCount,
+                    showHighlightDot = destination == SuperViperDestination.Settings && hasAppUpdate,
                     onClick = { onNavigate(destination) },
                     modifier = Modifier.weight(1f)
                 )
@@ -327,6 +345,7 @@ private fun FloatingDockItem(
     destination: SuperViperDestination,
     selected: Boolean,
     badgeCount: Int,
+    showHighlightDot: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -391,6 +410,14 @@ private fun FloatingDockItem(
                     color = if (selected) bgColor else TextPrimary
                 )
             }
+        } else if (showHighlightDot) {
+            Spacer(modifier = Modifier.width(5.dp))
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(com.diego.superviper.ui.theme.NeonSuccess)
+            )
         }
     }
 }

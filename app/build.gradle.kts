@@ -9,18 +9,48 @@ android {
         version = release(37)
     }
 
+    val appVersionCode = (project.findProperty("VERSION_CODE")?.toString()?.toIntOrNull()) ?: 10000
+    val appVersionName = (project.findProperty("VERSION_NAME")?.toString())?.takeIf { it.isNotBlank() } ?: "1.0.0"
+
     defaultConfig {
         applicationId = "com.diego.superviper"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val releaseStoreFilePath = System.getenv("SIGNING_STORE_FILE")
+        ?: project.findProperty("SIGNING_STORE_FILE")?.toString()
+    val releaseStorePassword = System.getenv("SIGNING_STORE_PASSWORD")
+        ?: project.findProperty("SIGNING_STORE_PASSWORD")?.toString()
+    val releaseKeyAlias = System.getenv("SIGNING_KEY_ALIAS")
+        ?: project.findProperty("SIGNING_KEY_ALIAS")?.toString()
+    val releaseKeyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+        ?: project.findProperty("SIGNING_KEY_PASSWORD")?.toString()
+    val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                storeFile = file(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -33,6 +63,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         jniLibs {

@@ -5,19 +5,26 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.diego.superviper.BuildConfig
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.SuperViperApp
 import com.diego.superviper.data.downloader.MediaDownloaderRepository
 import com.diego.superviper.data.settings.AppSettingsRepository
 import com.diego.superviper.data.settings.CookieManagerHelper
 import com.diego.superviper.data.settings.CookiePlatform
+import com.diego.superviper.data.updater.AppUpdateRepository
 import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.domain.model.AppSettings
+import com.diego.superviper.domain.model.AppUpdateCheckResult
+import com.diego.superviper.domain.model.AppUpdateDownloadState
+import com.diego.superviper.domain.model.AppUpdateInfo
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.EngineUpdateResult
 import com.diego.superviper.domain.model.VideoQuality
 import com.diego.superviper.domain.model.YtDlpChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +43,15 @@ data class SettingsUiState(
     val engineIsError: Boolean = false,
     val cacheSizeBytes: Long = 0L,
     val savedCookiePlatforms: Set<CookiePlatform> = emptySet(),
-    val infoBanner: String? = null
+    val infoBanner: String? = null,
+    val appVersionName: String = BuildConfig.VERSION_NAME,
+    val appVersionCode: Int = BuildConfig.VERSION_CODE,
+    val isCheckingAppUpdate: Boolean = false,
+    val availableAppUpdate: AppUpdateInfo? = null,
+    val appUpdateMessage: String? = null,
+    val appUpdateIsError: Boolean = false,
+    val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
+    val showUpdateDialog: Boolean = false
 )
 
 /**
@@ -47,11 +62,14 @@ class SettingsViewModel(
     private val appContext: Context,
     private val engineState: StateFlow<EngineInitState>,
     private val settingsRepository: AppSettingsRepository,
-    private val downloaderRepository: MediaDownloaderRepository
+    private val downloaderRepository: MediaDownloaderRepository,
+    private val updateRepository: AppUpdateRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    private var appUpdateDownloadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -69,6 +87,7 @@ class SettingsViewModel(
             }
         }
         refreshLocalDiagnostics()
+        checkForAppUpdate(silent = true)
     }
 
     fun refreshLocalDiagnostics() {
@@ -252,7 +271,171 @@ class SettingsViewModel(
     }
 
     fun dismissBanner() {
-        _uiState.update { it.copy(infoBanner = null, engineMessage = null) }
+        _uiState.update {
+            it.copy(
+                infoBanner = null,
+                engineMessage = null,
+                appUpdateMessage = null
+            )
+        }
+    }
+
+    /**
+     * Consulta GitHub Releases en busca de una versión más reciente de Super_Viper.
+     * Cuando [silent] es true solo abre el diálogo si existe una actualización real.
+     */
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (_uiState.value.isCheckingAppUpdate) return
+        if (silent && !downloaderRepository.hasNetworkConnection()) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingAppUpdate = true,
+                    appUpdateMessage = if (silent) it.appUpdateMessage else null,
+                    appUpdateIsError = if (silent) it.appUpdateIsError else false
+                )
+            }
+            when (val result = updateRepository.checkForUpdate()) {
+                is AppUpdateCheckResult.UpdateAvailable -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingAppUpdate = false,
+                            availableAppUpdate = result.info,
+                            appUpdateMessage = "Nueva versión disponible: v${result.info.latestVersion}",
+                            appUpdateIsError = false,
+                            appUpdateDownloadState = AppUpdateDownloadState.Idle,
+                            showUpdateDialog = true
+                        )
+                    }
+                }
+
+                is AppUpdateCheckResult.UpToDate -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingAppUpdate = false,
+                            availableAppUpdate = null,
+                            appUpdateMessage = if (silent) {
+                                null
+                            } else {
+                                "Ya tienes la última versión (v${result.currentVersion})."
+                            },
+                            appUpdateIsError = false
+                        )
+                    }
+                }
+
+                is AppUpdateCheckResult.NoReleasesYet -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingAppUpdate = false,
+                            availableAppUpdate = null,
+                            appUpdateMessage = if (silent) {
+                                null
+                            } else {
+                                "Aún no hay versiones publicadas en GitHub Releases."
+                            },
+                            appUpdateIsError = false
+                        )
+                    }
+                }
+
+                is AppUpdateCheckResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isCheckingAppUpdate = false,
+                            appUpdateMessage = if (silent) null else result.message,
+                            appUpdateIsError = !silent
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openUpdateDialog() {
+        if (_uiState.value.availableAppUpdate != null) {
+            _uiState.update { it.copy(showUpdateDialog = true) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        _uiState.update { state ->
+            state.copy(
+                showUpdateDialog = false,
+                appUpdateDownloadState = if (state.appUpdateDownloadState is AppUpdateDownloadState.Downloading) {
+                    AppUpdateDownloadState.Idle
+                } else {
+                    state.appUpdateDownloadState
+                }
+            )
+        }
+    }
+
+    fun startAppUpdateDownload() {
+        val info = _uiState.value.availableAppUpdate ?: return
+        if (_uiState.value.appUpdateDownloadState is AppUpdateDownloadState.Downloading) return
+
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    appUpdateDownloadState = AppUpdateDownloadState.Downloading(
+                        progress = 0f,
+                        downloadedBytes = 0L,
+                        totalBytes = info.apkSizeBytes
+                    )
+                )
+            }
+            try {
+                val result = updateRepository.downloadUpdateApk(info) { progress, downloaded, total ->
+                    _uiState.update {
+                        it.copy(
+                            appUpdateDownloadState = AppUpdateDownloadState.Downloading(
+                                progress = progress,
+                                downloadedBytes = downloaded,
+                                totalBytes = total
+                            )
+                        )
+                    }
+                }
+                result.fold(
+                    onSuccess = { apkFile ->
+                        _uiState.update {
+                            it.copy(
+                                appUpdateDownloadState = AppUpdateDownloadState.ReadyToInstall(
+                                    apkFile.absolutePath
+                                )
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(
+                                appUpdateDownloadState = AppUpdateDownloadState.Error(
+                                    err.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
+                                        ?: "No se pudo descargar el archivo APK."
+                                )
+                            )
+                        }
+                    }
+                )
+            } catch (_: CancellationException) {
+                _uiState.update {
+                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.Idle)
+                }
+            }
+        }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateDownloadJob?.cancel()
+        appUpdateDownloadJob = null
+        _uiState.update {
+            it.copy(appUpdateDownloadState = AppUpdateDownloadState.Idle)
+        }
     }
 
     companion object {
@@ -264,7 +447,8 @@ class SettingsViewModel(
                         appContext = app,
                         engineState = app.initState,
                         settingsRepository = app.settingsRepository,
-                        downloaderRepository = app.downloaderRepository
+                        downloaderRepository = app.downloaderRepository,
+                        updateRepository = app.updateRepository
                     ) as T
                 }
             }
