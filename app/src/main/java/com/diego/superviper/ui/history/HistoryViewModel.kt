@@ -14,6 +14,7 @@ import com.diego.superviper.domain.model.EngineUpdateResult
 import com.diego.superviper.domain.model.YtDlpChannel
 import com.diego.superviper.ui.components.downloadedFileExists
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,8 @@ class HistoryViewModel(
     private val _uiState = MutableStateFlow(HistoryUiState())
     val uiState: StateFlow<HistoryUiState> = _uiState.asStateFlow()
 
+    private var missingScanJob: Job? = null
+
     init {
         viewModelScope.launch {
             historyRepository.historyFlow.collect { items ->
@@ -72,7 +75,12 @@ class HistoryViewModel(
     }
 
     fun refreshMissingFiles(items: List<DownloadItem> = _uiState.value.items) {
-        viewModelScope.launch {
+        missingScanJob?.cancel()
+        if (items.isEmpty()) {
+            _uiState.update { it.copy(missingItemIds = emptySet()) }
+            return
+        }
+        missingScanJob = viewModelScope.launch {
             val missing = withContext(Dispatchers.IO) {
                 items.filterNot { item -> downloadedFileExists(appContext, item.fileUri) }
                     .map { it.id }
@@ -86,9 +94,7 @@ class HistoryViewModel(
         val missingIds = _uiState.value.missingItemIds
         if (missingIds.isEmpty()) return
         viewModelScope.launch {
-            missingIds.forEach { id ->
-                historyRepository.removeItem(id)
-            }
+            historyRepository.removeItems(missingIds)
         }
     }
 

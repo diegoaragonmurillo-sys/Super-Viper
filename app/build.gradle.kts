@@ -51,6 +51,7 @@ android {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
+            isShrinkResources = true
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -65,10 +66,22 @@ android {
         compose = true
         buildConfig = true
     }
+    androidResources {
+        localeFilters += listOf("es", "en")
+    }
     packaging {
         jniLibs {
             // Requerido para extraer binarios nativos de Python, yt-dlp y FFmpeg
             useLegacyPackaging = true
+        }
+        resources {
+            excludes += listOf(
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "kotlin-tooling-metadata.json"
+            )
         }
     }
     splits {

@@ -75,6 +75,7 @@ class DownloadCoordinator(
 
     private val queueLock = Any()
     private val taskQueue = ArrayDeque<QueuedDownloadTask>()
+    private var cachedQueueSnapshot: List<QueuedDownloadSummary> = emptyList()
 
     @Volatile
     private var activeProcessId: String? = null
@@ -135,6 +136,7 @@ class DownloadCoordinator(
             var shouldStartService = false
             synchronized(queueLock) {
                 taskQueue.addAll(newTasks)
+                refreshQueueSnapshotLocked()
                 if (!isProcessingQueue) {
                     processedInSession = 0
                     totalQueuedInSession = taskQueue.size
@@ -158,7 +160,7 @@ class DownloadCoordinator(
                         },
                         currentBatchIndex = if (shouldStartService) 1 else current.currentBatchIndex,
                         totalBatchCount = totalQueuedInSession,
-                        queuedItems = snapshotQueueLocked(),
+                        queuedItems = cachedQueueSnapshot,
                         errorMessage = null,
                         successMessage = null
                     )
@@ -197,11 +199,12 @@ class DownloadCoordinator(
         synchronized(queueLock) {
             val removed = taskQueue.removeAll { it.id == taskId }
             if (removed) {
+                refreshQueueSnapshotLocked()
                 totalQueuedInSession = (totalQueuedInSession - 1).coerceAtLeast(processedInSession + 1)
                 _state.update {
                     it.copy(
                         totalBatchCount = totalQueuedInSession,
-                        queuedItems = snapshotQueueLocked()
+                        queuedItems = cachedQueueSnapshot
                     )
                 }
             }
@@ -241,12 +244,14 @@ class DownloadCoordinator(
                         if (nextTask == null) {
                             currentIndex = processedInSession
                             currentTotal = totalQueuedInSession
+                            cachedQueueSnapshot = emptyList()
                             remainingSnapshot = emptyList()
                         } else {
+                            refreshQueueSnapshotLocked()
                             processedInSession++
                             currentIndex = processedInSession
                             currentTotal = totalQueuedInSession
-                            remainingSnapshot = snapshotQueueLocked()
+                            remainingSnapshot = cachedQueueSnapshot
                         }
                     }
 
@@ -255,6 +260,8 @@ class DownloadCoordinator(
                     val settings = settingsRepository.settingsFlow.first()
                     val processId = UUID.randomUUID().toString()
                     activeProcessId = processId
+                    var lastStateEmitMillis = 0L
+                    var lastEmittedLabel = ""
 
                     _state.update {
                         it.copy(
@@ -276,11 +283,11 @@ class DownloadCoordinator(
                         embedAudioMetadata = settings.embedAudioMetadata,
                         embedSubtitles = settings.embedSubtitles
                     ) { itemProgress, eta, statusText ->
-                        val totalNow: Int
+                        val totalNowSnapshot: Int
                         val queuedNow: List<QueuedDownloadSummary>
                         synchronized(queueLock) {
-                            totalNow = totalQueuedInSession.coerceAtLeast(currentIndex)
-                            queuedNow = snapshotQueueLocked()
+                            totalNowSnapshot = totalQueuedInSession.coerceAtLeast(currentIndex)
+                            queuedNow = cachedQueueSnapshot
                         }
 
                         val normalizedItem = if (itemProgress >= 0f) {
@@ -288,35 +295,44 @@ class DownloadCoordinator(
                         } else {
                             0f
                         }
-                        val overallProgress = if (totalNow > 1) {
-                            (((currentIndex - 1) + normalizedItem) / totalNow.toFloat()).coerceIn(0f, 1f)
+                        val overallProgress = if (totalNowSnapshot > 1) {
+                            (((currentIndex - 1) + normalizedItem) / totalNowSnapshot.toFloat()).coerceIn(0f, 1f)
                         } else if (itemProgress >= 0f) {
                             normalizedItem
                         } else {
                             _state.value.progress
                         }
-                        val label = if (totalNow > 1) {
-                            "$statusText ($currentIndex de $totalNow)"
+                        val label = if (totalNowSnapshot > 1) {
+                            "$statusText ($currentIndex de $totalNowSnapshot)"
                         } else {
                             statusText
                         }
 
-                        _state.update { state ->
-                            state.copy(
-                                isDownloading = true,
-                                currentTaskTitle = nextTask.asset.title,
-                                progress = overallProgress,
-                                statusText = label,
-                                etaSeconds = if (totalNow == 1) eta else -1L,
-                                currentBatchIndex = currentIndex,
-                                totalBatchCount = totalNow,
-                                queuedItems = queuedNow
-                            )
-                        }
+                        val now = System.currentTimeMillis()
+                        val shouldEmit = (now - lastStateEmitMillis >= PROGRESS_THROTTLE_MS) ||
+                            label != lastEmittedLabel ||
+                            overallProgress >= 0.999f
 
-                        val percent = (overallProgress * 100f).toInt().coerceIn(0, 100)
-                        val indeterminate = itemProgress < 0f && overallProgress <= 0f
-                        onProgressNotification(nextTask.asset.title, label, percent, indeterminate)
+                        if (shouldEmit) {
+                            lastStateEmitMillis = now
+                            lastEmittedLabel = label
+                            _state.update { state ->
+                                state.copy(
+                                    isDownloading = true,
+                                    currentTaskTitle = nextTask.asset.title,
+                                    progress = overallProgress,
+                                    statusText = label,
+                                    etaSeconds = if (totalNowSnapshot == 1) eta else -1L,
+                                    currentBatchIndex = currentIndex,
+                                    totalBatchCount = totalNowSnapshot,
+                                    queuedItems = queuedNow
+                                )
+                            }
+
+                            val percent = (overallProgress * 100f).toInt().coerceIn(0, 100)
+                            val indeterminate = itemProgress < 0f && overallProgress <= 0f
+                            onProgressNotification(nextTask.asset.title, label, percent, indeterminate)
+                        }
                     }
 
                     activeProcessId = null
@@ -325,6 +341,7 @@ class DownloadCoordinator(
                         lastError = error.message ?: "No se pudo completar la descarga."
                         synchronized(queueLock) {
                             taskQueue.clear()
+                            cachedQueueSnapshot = emptyList()
                         }
                         break
                     }
@@ -388,6 +405,7 @@ class DownloadCoordinator(
                 synchronized(queueLock) {
                     isProcessingQueue = false
                     taskQueue.clear()
+                    cachedQueueSnapshot = emptyList()
                     processedInSession = 0
                     totalQueuedInSession = 0
                 }
@@ -408,6 +426,7 @@ class DownloadCoordinator(
     fun cancelDownload() {
         synchronized(queueLock) {
             taskQueue.clear()
+            cachedQueueSnapshot = emptyList()
             isProcessingQueue = false
             processedInSession = 0
             totalQueuedInSession = 0
@@ -446,8 +465,8 @@ class DownloadCoordinator(
         }
     }
 
-    private fun snapshotQueueLocked(): List<QueuedDownloadSummary> {
-        return taskQueue.map { task ->
+    private fun refreshQueueSnapshotLocked() {
+        cachedQueueSnapshot = taskQueue.map { task ->
             QueuedDownloadSummary(
                 id = task.id,
                 title = task.asset.title,
@@ -473,5 +492,9 @@ class DownloadCoordinator(
             else -> "Descargas/SuperViper"
         }
         return "Se descargaron ${items.size} elementos en $destinationText."
+    }
+
+    companion object {
+        private const val PROGRESS_THROTTLE_MS = 80L
     }
 }

@@ -319,8 +319,13 @@ class MediaDownloaderRepository(
             if (asset.playlistIndex != null) {
                 addOption("--playlist-items", asset.playlistIndex.toString())
             }
-            // Nombre temporal seguro sin emojis ni caracteres especiales
+            // Nombre temporal seguro sin emojis ni caracteres especiales y descarga concurrente de fragmentos
             addOption("-o", "${tempDir.absolutePath}/media.%(ext)s")
+            addOption("--concurrent-fragments", "4")
+            addOption("--retries", "3")
+            addOption("--fragment-retries", "3")
+            addOption("--no-warnings")
+            addOption("--no-mtime")
 
             if (trimStartSeconds != null || trimEndSeconds != null) {
                 val startStr = trimStartSeconds?.let(::formatSectionTime) ?: "0"

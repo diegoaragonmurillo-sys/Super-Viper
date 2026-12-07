@@ -47,8 +47,16 @@ class DownloadHistoryRepository(
      * Elimina una entrada puntual del historial por su identificador.
      */
     suspend fun removeItem(id: String) {
+        removeItems(setOf(id))
+    }
+
+    /**
+     * Elimina múltiples entradas del historial en una sola transacción atómica de DataStore.
+     */
+    suspend fun removeItems(ids: Set<String>) {
+        if (ids.isEmpty()) return
         appContext.historyDataStore.edit { prefs ->
-            val updated = decodeItems(prefs[HISTORY_KEY]).filterNot { it.id == id }
+            val updated = decodeItems(prefs[HISTORY_KEY]).filterNot { it.id in ids }
             prefs[HISTORY_KEY] = encodeItems(updated)
         }
         SuperViperWidgetUpdater.requestUpdate(appContext)
