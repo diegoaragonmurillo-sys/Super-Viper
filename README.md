@@ -54,7 +54,9 @@
 - **🗂️ Historial con compartir y limpieza inteligente**
   Consulta el almacenamiento acumulado, filtra por **Todos / Videos / Audio / Imágenes**, busca por título, comparte archivos descargados al instante, detecta archivos borrados (`No encontrado`) y limpia registros huérfanos en un toque.
 - **🎨 Temas de color, fondo personalizado y widgets**
-  Personaliza el estilo con **6 paletas neón**, coloca una **foto de tu galería como fondo** con control de oscurecimiento, elige canal **Stable / Nightly** de `yt-dlp`, limpia la caché temporal y controla todo desde **2 widgets** en tu pantalla de inicio.
+  Personaliza el estilo con **6 paletas neón**, coloca una **foto de tu galería como fondo** con control de oscurecimiento y controla todo desde **2 widgets** en tu pantalla de inicio.
+- **🔄 Auto-actualizador de la app, canal Stable / Nightly y caché**
+  La app verifica automáticamente **GitHub Releases** al iniciar o desde **Ajustes**, descarga únicamente el APK de tu arquitectura (`arm64-v8a`, etc.) y lanza el instalador de Android sin perder tu historial ni temas; además permite actualizar `yt-dlp` entre canal **Stable / Nightly** y limpiar la caché temporal.
 
 ---
 
@@ -123,6 +125,16 @@ Revisa la sección de [**Releases**](https://github.com/diegoaragonmurillo-sys/S
    app-universal-debug.apk     (~212 MB — APK universal multi-arquitectura)
    ```
 
+### 🚀 Publicar nuevas versiones (Releases y CI/CD)
+El proyecto incluye un workflow en [`.github/workflows/release.yml`](.github/workflows/release.yml) que compila automáticamente los 4 APKs y publica un **GitHub Release** para que todos los usuarios reciban la actualización dentro de la app:
+1. *(Opcional, recomendado)* Configura los 4 secrets de firma en **Settings → Secrets → Actions** del repositorio para mantener la misma firma entre versiones:
+   - `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`.
+2. Publica una nueva versión creando y subiendo un tag semántico:
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
 ---
 
 ## 🏗️ Arquitectura y Stack Técnico
@@ -148,7 +160,8 @@ com.diego.superviper/
 ├── data/
 │   ├── downloader/             # MediaDownloaderRepository, DownloadCoordinator (cola FIFO), DownloadForegroundService
 │   ├── history/                # DownloadHistoryRepository (DataStore + sync widgets)
-│   └── settings/               # AppSettingsRepository (DataStore + fondo), CookieManagerHelper
+│   ├── settings/               # AppSettingsRepository (DataStore + fondo), CookieManagerHelper
+│   └── updater/                # AppUpdateRepository (GitHub Releases + selector ABI + descarga APK)
 ├── widget/                     # QuickDownloadWidgetProvider, DashboardWidgetProvider, SuperViperWidgetUpdater
 └── ui/
     ├── theme/                  # 6 paletas dinámicas, LocalAppPreset y fuentes locales Orbitron / Space Grotesk
