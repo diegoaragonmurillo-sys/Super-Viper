@@ -1,27 +1,24 @@
 package com.diego.superviper.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -30,16 +27,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,8 +49,6 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.diego.superviper.domain.model.AppBackgroundPreset
-import com.diego.superviper.ui.theme.ElectricViolet
-import com.diego.superviper.ui.theme.NeonCyan
 import com.diego.superviper.ui.theme.NeonMagenta
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
@@ -58,6 +57,7 @@ import java.io.File
 
 /**
  * Fondo espacial futurista personalizable con paletas neón o imagen de fondo del usuario.
+ * Pre-calcula gradientes y grilla de puntos con `drawWithCache` para renderizado eficiente en GPU.
  */
 @Composable
 fun CyberSpaceBackdrop(
@@ -69,10 +69,10 @@ fun CyberSpaceBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val context = LocalContext.current
-    val bgColor = Color(backgroundPreset.backgroundColor)
-    val primaryColor = Color(backgroundPreset.primaryColor)
-    val secondaryColor = Color(backgroundPreset.secondaryColor)
-    val accentColor = Color(backgroundPreset.accentColor)
+    val bgColor = remember(backgroundPreset) { Color(backgroundPreset.backgroundColor) }
+    val primaryColor = remember(backgroundPreset) { Color(backgroundPreset.primaryColor) }
+    val secondaryColor = remember(backgroundPreset) { Color(backgroundPreset.secondaryColor) }
+    val accentColor = remember(backgroundPreset) { Color(backgroundPreset.accentColor) }
 
     val customFile = remember(customBackgroundPath, customBackgroundVersion) {
         customBackgroundPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
@@ -87,6 +87,8 @@ fun CyberSpaceBackdrop(
             val imageRequest = remember(customFile.absolutePath, customBackgroundVersion) {
                 ImageRequest.Builder(context)
                     .data(customFile)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .crossfade(true)
                     .memoryCacheKey("custom_bg_$customBackgroundVersion")
                     .diskCacheKey("custom_bg_$customBackgroundVersion")
                     .build()
@@ -103,85 +105,91 @@ fun CyberSpaceBackdrop(
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = backgroundDimAlpha.coerceIn(0.30f, 0.88f)))
             )
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.15f, size.height * 0.10f),
-                        radius = size.width * 0.70f
-                    ),
-                    radius = size.width * 0.70f,
-                    center = Offset(size.width * 0.15f, size.height * 0.10f)
-                )
-            }
-        } else {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                // Halo secundario superior izquierdo
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            secondaryColor.copy(alpha = 0.22f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.14f, h * 0.10f),
-                        radius = w * 0.85f
-                    ),
-                    radius = w * 0.85f,
-                    center = Offset(w * 0.14f, h * 0.10f)
-                )
-
-                // Halo primario inferior derecho
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            primaryColor.copy(alpha = 0.14f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.90f, h * 0.82f),
-                        radius = w * 0.80f
-                    ),
-                    radius = w * 0.80f,
-                    center = Offset(w * 0.90f, h * 0.82f)
-                )
-
-                // Destello lateral tenue
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.08f),
-                            Color.Transparent
-                        ),
-                        center = Offset(w * 0.95f, h * 0.36f),
-                        radius = w * 0.60f
-                    ),
-                    radius = w * 0.60f,
-                    center = Offset(w * 0.95f, h * 0.36f)
-                )
-
-                // Rejilla sutil de puntos cada 28.dp
-                val spacingPx = 28.dp.toPx()
-                val dotRadius = 1.dp.toPx()
-                val dotColor = primaryColor.copy(alpha = 0.06f)
-                var y = spacingPx * 0.5f
-                while (y < h) {
-                    var x = spacingPx * 0.5f
-                    while (x < w) {
-                        drawCircle(
-                            color = dotColor,
-                            radius = dotRadius,
-                            center = Offset(x, y)
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val haloCenter = Offset(size.width * 0.15f, size.height * 0.10f)
+                        val haloRadius = (size.width * 0.70f).coerceAtLeast(1f)
+                        val haloBrush = Brush.radialGradient(
+                            colors = listOf(primaryColor.copy(alpha = 0.14f), Color.Transparent),
+                            center = haloCenter,
+                            radius = haloRadius
                         )
-                        x += spacingPx
+                        onDrawBehind {
+                            drawCircle(
+                                brush = haloBrush,
+                                radius = haloRadius,
+                                center = haloCenter
+                            )
+                        }
                     }
-                    y += spacingPx
-                }
-            }
+            )
+        } else {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val w = size.width
+                        val h = size.height
+
+                        val secCenter = Offset(w * 0.14f, h * 0.10f)
+                        val secRadius = (w * 0.85f).coerceAtLeast(1f)
+                        val secBrush = Brush.radialGradient(
+                            colors = listOf(secondaryColor.copy(alpha = 0.22f), Color.Transparent),
+                            center = secCenter,
+                            radius = secRadius
+                        )
+
+                        val priCenter = Offset(w * 0.90f, h * 0.82f)
+                        val priRadius = (w * 0.80f).coerceAtLeast(1f)
+                        val priBrush = Brush.radialGradient(
+                            colors = listOf(primaryColor.copy(alpha = 0.14f), Color.Transparent),
+                            center = priCenter,
+                            radius = priRadius
+                        )
+
+                        val accCenter = Offset(w * 0.95f, h * 0.36f)
+                        val accRadius = (w * 0.60f).coerceAtLeast(1f)
+                        val accBrush = Brush.radialGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent),
+                            center = accCenter,
+                            radius = accRadius
+                        )
+
+                        val spacingPx = 28.dp.toPx()
+                        val dotDiameter = 2.dp.toPx()
+                        val dotColor = primaryColor.copy(alpha = 0.06f)
+                        val dotOffsets = buildList {
+                            if (spacingPx > 0f) {
+                                var y = spacingPx * 0.5f
+                                while (y < h) {
+                                    var x = spacingPx * 0.5f
+                                    while (x < w) {
+                                        add(Offset(x, y))
+                                        x += spacingPx
+                                    }
+                                    y += spacingPx
+                                }
+                            }
+                        }
+
+                        onDrawBehind {
+                            drawCircle(brush = secBrush, radius = secRadius, center = secCenter)
+                            drawCircle(brush = priBrush, radius = priRadius, center = priCenter)
+                            drawCircle(brush = accBrush, radius = accRadius, center = accCenter)
+                            if (dotOffsets.isNotEmpty()) {
+                                drawPoints(
+                                    points = dotOffsets,
+                                    pointMode = PointMode.Points,
+                                    color = dotColor,
+                                    strokeWidth = dotDiameter,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                    }
+            )
         }
 
         content()
@@ -189,7 +197,7 @@ fun CyberSpaceBackdrop(
 }
 
 /**
- * Punto indicador con pulso luminoso continuo para estados activos.
+ * Punto indicador con pulso luminoso continuo ejecutado íntegramente en la capa gráfica (0 recomposiciones).
  */
 @Composable
 fun NeonPulseDot(
@@ -198,7 +206,7 @@ fun NeonPulseDot(
     size: Dp = 8.dp
 ) {
     val transition = rememberInfiniteTransition(label = "neon_pulse_dot")
-    val haloScale by transition.animateFloat(
+    val haloScaleState = transition.animateFloat(
         initialValue = 1f,
         targetValue = 1.9f,
         animationSpec = infiniteRepeatable(
@@ -207,7 +215,7 @@ fun NeonPulseDot(
         ),
         label = "pulse_scale"
     )
-    val haloAlpha by transition.animateFloat(
+    val haloAlphaState = transition.animateFloat(
         initialValue = 0.65f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
@@ -224,8 +232,12 @@ fun NeonPulseDot(
         Box(
             modifier = Modifier
                 .size(size)
-                .scale(haloScale)
-                .alpha(haloAlpha)
+                .graphicsLayer {
+                    val scale = haloScaleState.value
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = haloAlphaState.value
+                }
                 .clip(CircleShape)
                 .background(color)
         )
@@ -239,7 +251,7 @@ fun NeonPulseDot(
 }
 
 /**
- * Tarjeta animada mostrada mientras yt-dlp extrae metadatos y formatos del enlace.
+ * Tarjeta animada mostrada mientras yt-dlp extrae metadatos; el barrido corre en fase Draw sin re-layout.
  */
 @Composable
 fun CyberAnalyzingCard(
@@ -249,7 +261,7 @@ fun CyberAnalyzingCard(
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val transition = rememberInfiniteTransition(label = "cyber_scanner")
-    val sweepFraction by transition.animateFloat(
+    val sweepFractionState = transition.animateFloat(
         initialValue = -0.35f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
@@ -303,33 +315,32 @@ fun CyberAnalyzingCard(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        val trackShape = RoundedCornerShape(999.dp)
-        BoxWithConstraints(
+        val trackShape = remember { RoundedCornerShape(999.dp) }
+        Spacer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
                 .clip(trackShape)
                 .background(TrackDark)
                 .border(1.dp, primaryColor.copy(alpha = 0.28f), trackShape)
-        ) {
-            val barWidth = maxWidth * 0.35f
-            val offsetX = maxWidth * sweepFraction
-            Box(
-                modifier = Modifier
-                    .offset(x = offsetX)
-                    .width(barWidth)
-                    .fillMaxHeight()
-                    .clip(trackShape)
-                    .background(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                secondaryColor,
-                                primaryColor,
-                                NeonMagenta
-                            )
-                        )
+                .drawWithCache {
+                    val capsuleWidth = size.width * 0.35f
+                    val capsuleCorner = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                    val sweepBrush = Brush.horizontalGradient(
+                        colors = listOf(secondaryColor, primaryColor, NeonMagenta)
                     )
-            )
-        }
+                    onDrawBehind {
+                        val startX = size.width * sweepFractionState.value
+                        clipRect {
+                            drawRoundRect(
+                                brush = sweepBrush,
+                                topLeft = Offset(startX, 0f),
+                                size = Size(capsuleWidth, size.height),
+                                cornerRadius = capsuleCorner
+                            )
+                        }
+                    }
+                }
+        )
     }
 }

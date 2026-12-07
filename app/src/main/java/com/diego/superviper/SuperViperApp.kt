@@ -2,6 +2,10 @@ package com.diego.superviper
 
 import android.app.Application
 import android.util.Log
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.diego.superviper.data.downloader.DownloadCoordinator
 import com.diego.superviper.data.downloader.MediaDownloaderRepository
 import com.diego.superviper.data.history.DownloadHistoryRepository
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * Estado de inicialización del motor multimedia (yt-dlp + FFmpeg).
@@ -33,7 +38,7 @@ sealed interface EngineInitState {
  * Clase Application principal encargada de inicializar el motor de descargas
  * en segundo plano sin bloquear el arranque de la interfaz.
  */
-class SuperViperApp : Application() {
+class SuperViperApp : Application(), ImageLoaderFactory {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -68,6 +73,24 @@ class SuperViperApp : Application() {
     override fun onCreate() {
         super.onCreate()
         initializeEngine()
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.20)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "image_cache"))
+                    .maxSizeBytes(IMAGE_DISK_CACHE_BYTES)
+                    .build()
+            }
+            .respectCacheHeaders(false)
+            .crossfade(180)
+            .build()
     }
 
     /**
@@ -116,5 +139,6 @@ class SuperViperApp : Application() {
 
     companion object {
         private const val TAG = "SuperViper"
+        private const val IMAGE_DISK_CACHE_BYTES = 30L * 1024L * 1024L
     }
 }

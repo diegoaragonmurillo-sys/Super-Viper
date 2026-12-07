@@ -78,9 +78,13 @@ import com.diego.superviper.ui.theme.NeonSuccess
 import com.diego.superviper.ui.theme.SurfaceDark
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val HISTORY_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd MMM, HH:mm", Locale.forLanguageTag("es"))
 
 private enum class HistoryFilter(val label: String) {
     ALL("Todos"),
@@ -134,6 +138,25 @@ fun HistoryScreen(
         }
     }
 
+    val filterCounts = remember(uiState.items) {
+        var videoCount = 0
+        var audioCount = 0
+        var imageCount = 0
+        uiState.items.forEach { item ->
+            when (item.mode) {
+                DownloadMode.VIDEO -> videoCount++
+                DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> audioCount++
+                DownloadMode.IMAGE -> imageCount++
+            }
+        }
+        mapOf(
+            HistoryFilter.ALL to uiState.items.size,
+            HistoryFilter.VIDEO to videoCount,
+            HistoryFilter.AUDIO to audioCount,
+            HistoryFilter.IMAGE to imageCount
+        )
+    }
+
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
@@ -183,7 +206,7 @@ fun HistoryScreen(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -219,7 +242,7 @@ fun HistoryScreen(
         }
 
         if (uiState.items.isNotEmpty()) {
-            item {
+            item(key = "summary", contentType = "summary") {
                 StorageSummaryCard(
                     items = uiState.items,
                     primaryColor = primaryColor,
@@ -228,7 +251,7 @@ fun HistoryScreen(
             }
 
             if (uiState.missingItemIds.isNotEmpty()) {
-                item {
+                item(key = "missing_banner", contentType = "banner") {
                     MissingFilesBanner(
                         missingCount = uiState.missingItemIds.size,
                         onCleanMissing = onRemoveMissingItems
@@ -236,7 +259,7 @@ fun HistoryScreen(
                 }
             }
 
-            item {
+            item(key = "search_filters", contentType = "filters") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = searchQuery,
@@ -287,17 +310,7 @@ fun HistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HistoryFilter.entries.forEach { filter ->
-                            val count = when (filter) {
-                                HistoryFilter.ALL -> uiState.items.size
-                                HistoryFilter.VIDEO ->
-                                    uiState.items.count { it.mode == DownloadMode.VIDEO }
-                                HistoryFilter.AUDIO ->
-                                    uiState.items.count {
-                                        it.mode == DownloadMode.AUDIO || it.mode == DownloadMode.AUDIO_M4A
-                                    }
-                                HistoryFilter.IMAGE ->
-                                    uiState.items.count { it.mode == DownloadMode.IMAGE }
-                            }
+                            val count = filterCounts[filter] ?: 0
                             val accent = when (filter) {
                                 HistoryFilter.ALL -> primaryColor
                                 HistoryFilter.VIDEO -> primaryColor
@@ -316,7 +329,7 @@ fun HistoryScreen(
             }
         }
 
-        item {
+        item(key = "engine_card", contentType = "engine_card") {
             EngineMaintenanceCard(
                 ytDlpVersion = uiState.ytDlpVersion,
                 channelLabel = uiState.ytDlpChannel.label,
@@ -404,7 +417,8 @@ fun HistoryScreen(
         } else {
             items(
                 items = filteredItems,
-                key = { it.id }
+                key = { it.id },
+                contentType = { "history_item" }
             ) { item ->
                 val isMissing = item.id in uiState.missingItemIds
                 HistoryItemCard(
@@ -745,8 +759,11 @@ private fun HistoryItemCard(
                             )
                         }
                     } else {
+                        val metaLine = remember(item.fileSizeBytes, item.downloadedAtMillis) {
+                            buildMetaLine(item)
+                        }
                         Text(
-                            text = buildMetaLine(item),
+                            text = metaLine,
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -859,6 +876,7 @@ private fun formatTotalStorage(bytes: Long): String {
 
 private fun formatTimestamp(millis: Long): String? {
     if (millis <= 0L) return null
-    val formatter = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("es"))
-    return formatter.format(Date(millis))
+    return Instant.ofEpochMilli(millis)
+        .atZone(ZoneId.systemDefault())
+        .format(HISTORY_DATE_FORMATTER)
 }

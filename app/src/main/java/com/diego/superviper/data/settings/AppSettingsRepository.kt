@@ -1,7 +1,11 @@
 package com.diego.superviper.data.settings
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -101,17 +105,31 @@ class AppSettingsRepository(
     }
 
     /**
-     * Copia la imagen elegida por el usuario al almacenamiento interno y la activa como fondo.
+     * Optimiza (escala máx. 1600 px) y guarda la imagen elegida por el usuario en almacenamiento interno.
      */
     suspend fun saveCustomBackground(sourceUri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val destFile = File(appContext.filesDir, CUSTOM_BG_FILENAME)
             val tempFile = File(appContext.filesDir, "${CUSTOM_BG_FILENAME}.tmp")
-            appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output)
+
+            val decodedBitmap = decodeDownsampledBitmap(sourceUri, MAX_CUSTOM_BG_DIMENSION_PX)
+            if (decodedBitmap != null) {
+                try {
+                    tempFile.outputStream().use { output ->
+                        if (!decodedBitmap.compress(Bitmap.CompressFormat.JPEG, CUSTOM_BG_JPEG_QUALITY, output)) {
+                            throw IOException("No se pudo comprimir la imagen seleccionada.")
+                        }
+                    }
+                } finally {
+                    decodedBitmap.recycle()
                 }
-            } ?: throw IOException("No se pudo leer la imagen seleccionada.")
+            } else {
+                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    tempFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IOException("No se pudo leer la imagen seleccionada.")
+            }
 
             if (!tempFile.exists() || tempFile.length() == 0L) {
                 tempFile.delete()
@@ -132,6 +150,45 @@ class AppSettingsRepository(
         }
     }
 
+    private fun decodeDownsampledBitmap(sourceUri: Uri, maxDimensionPx: Int): Bitmap? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(appContext.contentResolver, sourceUri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val width = info.size.width
+                    val height = info.size.height
+                    val longest = maxOf(width, height)
+                    if (longest > maxDimensionPx && longest > 0) {
+                        val scale = maxDimensionPx.toFloat() / longest.toFloat()
+                        val targetW = (width * scale).toInt().coerceAtLeast(1)
+                        val targetH = (height * scale).toInt().coerceAtLeast(1)
+                        decoder.setTargetSize(targetW, targetH)
+                    }
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, bounds)
+                }
+                val longest = maxOf(bounds.outWidth, bounds.outHeight)
+                if (longest <= 0) return null
+
+                var inSampleSize = 1
+                while (longest / inSampleSize > maxDimensionPx) {
+                    inSampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    this.inSampleSize = inSampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, decodeOpts)
+                }
+            }
+        }.getOrNull()
+    }
+
     /**
      * Elimina la imagen de fondo personalizada y vuelve al fondo del tema activo.
      */
@@ -147,6 +204,8 @@ class AppSettingsRepository(
 
     companion object {
         private const val CUSTOM_BG_FILENAME = "custom_background.jpg"
+        private const val MAX_CUSTOM_BG_DIMENSION_PX = 1600
+        private const val CUSTOM_BG_JPEG_QUALITY = 86
         private val KEY_DEFAULT_MODE = stringPreferencesKey("default_mode")
         private val KEY_DEFAULT_QUALITY = stringPreferencesKey("default_quality")
         private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only")

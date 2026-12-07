@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,7 +46,16 @@ fun NeonProgressBar(
         label = "neon_progress_value"
     )
     val percentage = (animatedProgress * 100f).roundToInt()
-    val trackShape = RoundedCornerShape(999.dp)
+    val trackShape = remember { RoundedCornerShape(999.dp) }
+    val fillBrush = remember {
+        Brush.horizontalGradient(
+            colors = listOf(
+                NeonCyan,
+                ElectricViolet,
+                NeonMagenta
+            )
+        )
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -81,15 +91,7 @@ fun NeonProgressBar(
                         .fillMaxWidth(animatedProgress)
                         .fillMaxHeight()
                         .clip(trackShape)
-                        .background(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    NeonCyan,
-                                    ElectricViolet,
-                                    NeonMagenta
-                                )
-                            )
-                        )
+                        .background(brush = fillBrush)
                 )
             }
         }
