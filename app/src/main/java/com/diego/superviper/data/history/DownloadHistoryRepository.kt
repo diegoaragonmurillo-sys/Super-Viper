@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
+import com.diego.superviper.widget.SuperViperWidgetUpdater
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -39,6 +40,7 @@ class DownloadHistoryRepository(
             val trimmed = current.take(MAX_HISTORY_ITEMS)
             prefs[HISTORY_KEY] = encodeItems(trimmed)
         }
+        SuperViperWidgetUpdater.requestUpdate(appContext)
     }
 
     /**
@@ -49,6 +51,7 @@ class DownloadHistoryRepository(
             val updated = decodeItems(prefs[HISTORY_KEY]).filterNot { it.id == id }
             prefs[HISTORY_KEY] = encodeItems(updated)
         }
+        SuperViperWidgetUpdater.requestUpdate(appContext)
     }
 
     /**
@@ -58,6 +61,7 @@ class DownloadHistoryRepository(
         appContext.historyDataStore.edit { prefs ->
             prefs.remove(HISTORY_KEY)
         }
+        SuperViperWidgetUpdater.requestUpdate(appContext)
     }
 
     private fun decodeItems(rawJson: String?): List<DownloadItem> {

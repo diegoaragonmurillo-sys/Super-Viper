@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">Super_Viper</string>
+    <string name="widget_quick_bar_label">Super_Viper • Barra rápida</string>
+    <string name="widget_quick_bar_desc">Pega y analiza cualquier enlace en un toque o abre tu historial.</string>
+    <string name="widget_dashboard_label">Super_Viper • Panel multimedia</string>
+    <string name="widget_dashboard_desc">Acceso rápido para analizar enlaces, ver tu última descarga y estadísticas.</string>
 </resources>

@@ -60,6 +60,32 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Widget 4x1: Barra rápida de pegado y análisis -->
+        <receiver
+            android:name=".widget.QuickDownloadWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_bar_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_bar_info" />
+        </receiver>
+
+        <!-- Widget 4x2: Panel multimedia con última descarga y estadísticas -->
+        <receiver
+            android:name=".widget.DashboardWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_dashboard_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_dashboard_info" />
+        </receiver>
+
         <!-- Proveedor para abrir archivos en Android 8 y 9 -->
         <provider
             android:name="androidx.core.content.FileProvider"
