@@ -13,6 +13,7 @@
 [![Sin Anuncios](https://img.shields.io/badge/100%25%20Local-Sin%20Anuncios-00FFA3?style=for-the-badge)](#)
 
 [Características](#-características-principales) •
+[Widgets y Ajustes](#-widgets-y-ajustes) •
 [Plataformas](#-plataformas-compatibles) •
 [Cómo funciona](#-cómo-funciona) •
 [Instalación](#-instalación-y-compilación) •
@@ -40,14 +41,31 @@
   Comparte un enlace desde cualquier app (**Compartir → Super_Viper**) para abrir un *Bottom Sheet* flotante transparente encima de la aplicación actual, sin salir de ella, con todas las opciones de formato y calidad listas.
 - **📡 Descarga en segundo plano con notificaciones**
   Pulsa **Segundo plano** en la hoja flotante y sigue navegando mientras `DownloadForegroundService` completa la descarga con barra de progreso en vivo, botón **Cancelar** y acceso directo al archivo al finalizar.
-- **📋 Detector inteligente de portapapeles**
-  Al volver a la app con una URL copiada, **Super_Viper** la detecta automáticamente y te ofrece analizarla en un toque.
-- **🗂️ Historial local con buscador y filtros**
-  Consulta el almacenamiento acumulado, filtra por **Todos / Videos / Audio / Imágenes**, busca por título, abre archivos guardados o vuelve a analizar un enlace previo para bajarlo en otra calidad.
-- **🔄 Actualización integrada de `yt-dlp`**
-  Actualiza el motor `yt-dlp` al último lanzamiento estable directamente desde la app (sin esperar nuevas versiones del APK) y cuenta con auto-actualización en el primer arranque.
-- **🌌 Diseño oscuro neón de alto contraste**
-  Tarjetas translúcidas tipo cristal (`GlassCard`), botones y barras con degradados neón (`NeonButton`, `NeonProgressBar`), fondo espacial animado, dock de navegación flotante y tipografías locales **Orbitron** y **Space Grotesk**.
+- **🌐 Playlists completas y detector inteligente de portapapeles**
+  Detecta enlaces de YouTube con lista para cargar la playlist completa en un toque, y reconoce URLs copiadas al volver a la app para analizarlas al instante.
+- **📥 Cola de descargas FIFO y modo Solo Wi-Fi**
+  Encola múltiples descargas mientras otra está en curso, elimina elementos pendientes cuando quieras y protege tus datos móviles activando **Solo Wi-Fi** en Ajustes.
+- **✂️ Recorte de clips (Trim)**
+  Define un rango `inicio`–`fin` (`mm:ss`) antes de descargar para guardar únicamente el fragmento exacto que necesitas.
+- **🏷️ Metadatos/portadas MP3-M4A y subtítulos incrustados**
+  Incrusta automáticamente la carátula y etiquetas de título/autor en archivos de audio, además de subtítulos en español/inglés dentro de los MP4.
+- **🍪 Sesiones locales (Cookies vía WebView)**
+  Inicia sesión de forma 100 % local en YouTube, Instagram, TikTok, X o Facebook para analizar contenido privado o con restricción de edad sin compartir credenciales fuera del dispositivo.
+- **🗂️ Historial con compartir y limpieza inteligente**
+  Consulta el almacenamiento acumulado, filtra por **Todos / Videos / Audio / Imágenes**, busca por título, comparte archivos descargados al instante, detecta archivos borrados (`No encontrado`) y limpia registros huérfanos en un toque.
+- **🎨 Temas de color, fondo personalizado y widgets**
+  Personaliza el estilo con **6 paletas neón**, coloca una **foto de tu galería como fondo** con control de oscurecimiento, elige canal **Stable / Nightly** de `yt-dlp`, limpia la caché temporal y controla todo desde **2 widgets** en tu pantalla de inicio.
+
+---
+
+## 🧩 Widgets y Ajustes
+
+- **Widget Barra rápida (4×1)**: pega el enlace del portapapeles y lánzalo directamente al analizador en un toque, con acceso rápido a **Historial**.
+- **Widget Panel multimedia (4×2)**: muestra el contador total de descargas en vivo, el último archivo guardado y el desglose entre archivos multimedia e imágenes.
+- **Pestaña Ajustes**:
+  - **6 temas de color neón**: *Cyber Viper*, *Neon Crimson*, *Electric Ocean*, *Solar Amber*, *Royal Violet* y *Emerald Matrix*.
+  - **Imagen de fondo personalizada**: selecciona cualquier imagen de tu galería y ajusta la opacidad del velo oscuro para mantener la legibilidad.
+  - **Preferencias de descarga**: modo y calidad por defecto, Solo Wi-Fi, metadatos/portada en audio, subtítulos automáticos, cookies locales, canal `yt-dlp` (**Stable / Nightly**) y limpiador de caché.
 
 ---
 
@@ -97,9 +115,12 @@ Revisa la sección de [**Releases**](https://github.com/diegoaragonmurillo-sys/S
    ```bash
    ./gradlew assembleDebug
    ```
-3. El APK generado quedará en:
+3. Los APKs generados (con **ABI Splits** para reducir tamaño por arquitectura) quedarán en `app/build/outputs/apk/debug/`:
    ```text
-   app/build/outputs/apk/debug/app-debug.apk
+   app-arm64-v8a-debug.apk     (~73 MB — recomendado para teléfonos modernos)
+   app-armeabi-v7a-debug.apk   (~67 MB — dispositivos ARM de 32 bits)
+   app-x86_64-debug.apk        (~76 MB — emuladores x86_64)
+   app-universal-debug.apk     (~212 MB — APK universal multi-arquitectura)
    ```
 
 ---
@@ -123,16 +144,19 @@ com.diego.superviper/
 ├── SuperViperApp.kt            # Inicialización del motor yt-dlp + FFmpeg y dependencias
 ├── MainActivity.kt             # Activity principal edge-to-edge y permisos
 ├── ShareSheetActivity.kt       # Hoja inferior flotante transparente para ACTION_SEND
-├── domain/model/               # MediaInfo, MediaAsset, DownloadItem, DownloadMode, VideoQuality
+├── domain/model/               # MediaInfo, MediaAsset, DownloadItem, AppSettings, AppBackgroundPreset
 ├── data/
-│   ├── downloader/             # MediaDownloaderRepository, DownloadCoordinator, DownloadForegroundService
-│   └── history/                # DownloadHistoryRepository (DataStore Preferences)
+│   ├── downloader/             # MediaDownloaderRepository, DownloadCoordinator (cola FIFO), DownloadForegroundService
+│   ├── history/                # DownloadHistoryRepository (DataStore + sync widgets)
+│   └── settings/               # AppSettingsRepository (DataStore + fondo), CookieManagerHelper
+├── widget/                     # QuickDownloadWidgetProvider, DashboardWidgetProvider, SuperViperWidgetUpdater
 └── ui/
-    ├── theme/                  # Paleta neón, Tema oscuro y fuentes locales Orbitron / Space Grotesk
-    ├── components/             # CyberBackdrop, GlassCard, NeonButton, NeonProgressBar, FileOpener
-    ├── navigation/             # SuperViperNav y dock flotante
+    ├── theme/                  # 6 paletas dinámicas, LocalAppPreset y fuentes locales Orbitron / Space Grotesk
+    ├── components/             # CyberBackdrop (animado + foto personalizada), GlassCard, NeonButton, FileOpener
+    ├── navigation/             # SuperViperNav y dock flotante (Descargar / Historial / Ajustes)
     ├── download/               # DownloadScreen, DownloadViewModel, DownloadUiState
-    └── history/                # HistoryScreen, HistoryViewModel
+    ├── history/                # HistoryScreen, HistoryViewModel
+    └── settings/               # SettingsScreen, SettingsViewModel, CookieWebViewDialog
 ```
 
 ---
