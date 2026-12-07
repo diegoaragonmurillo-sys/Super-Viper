@@ -31,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,92 +40,147 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.diego.superviper.ui.theme.DeepSpaceBackground
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.ui.theme.ElectricViolet
 import com.diego.superviper.ui.theme.NeonCyan
 import com.diego.superviper.ui.theme.NeonMagenta
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
 import com.diego.superviper.ui.theme.TrackDark
+import java.io.File
 
 /**
- * Fondo espacial futurista con halos neón suaves y una rejilla sutil de puntos.
+ * Fondo espacial futurista personalizable con paletas neón o imagen de fondo del usuario.
  */
 @Composable
 fun CyberSpaceBackdrop(
+    backgroundPreset: AppBackgroundPreset = AppBackgroundPreset.CYBER_SPACE,
+    customBackgroundPath: String? = null,
+    customBackgroundVersion: Long = 0L,
+    backgroundDimAlpha: Float = 0.62f,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val context = LocalContext.current
+    val bgColor = Color(backgroundPreset.backgroundColor)
+    val primaryColor = Color(backgroundPreset.primaryColor)
+    val secondaryColor = Color(backgroundPreset.secondaryColor)
+    val accentColor = Color(backgroundPreset.accentColor)
+
+    val customFile = remember(customBackgroundPath, customBackgroundVersion) {
+        customBackgroundPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(DeepSpaceBackground)
+            .background(bgColor)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-
-            // Halo violeta superior izquierdo
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        ElectricViolet.copy(alpha = 0.22f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.14f, h * 0.10f),
-                    radius = w * 0.85f
-                ),
-                radius = w * 0.85f,
-                center = Offset(w * 0.14f, h * 0.10f)
+        if (customFile != null) {
+            val imageRequest = remember(customFile.absolutePath, customBackgroundVersion) {
+                ImageRequest.Builder(context)
+                    .data(customFile)
+                    .memoryCacheKey("custom_bg_$customBackgroundVersion")
+                    .diskCacheKey("custom_bg_$customBackgroundVersion")
+                    .build()
+            }
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
-
-            // Halo cian inferior derecho
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        NeonCyan.copy(alpha = 0.14f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.90f, h * 0.82f),
-                    radius = w * 0.80f
-                ),
-                radius = w * 0.80f,
-                center = Offset(w * 0.90f, h * 0.82f)
+            // Velo oscuro ajustable para garantizar contraste de lectura sobre cualquier foto
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = backgroundDimAlpha.coerceIn(0.30f, 0.88f)))
             )
-
-            // Destello magenta lateral muy tenue
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        NeonMagenta.copy(alpha = 0.08f),
-                        Color.Transparent
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.15f, size.height * 0.10f),
+                        radius = size.width * 0.70f
                     ),
-                    center = Offset(w * 0.95f, h * 0.36f),
-                    radius = w * 0.60f
-                ),
-                radius = w * 0.60f,
-                center = Offset(w * 0.95f, h * 0.36f)
-            )
+                    radius = size.width * 0.70f,
+                    center = Offset(size.width * 0.15f, size.height * 0.10f)
+                )
+            }
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
 
-            // Rejilla sutil de puntos cada 28.dp
-            val spacingPx = 28.dp.toPx()
-            val dotRadius = 1.dp.toPx()
-            val dotColor = NeonCyan.copy(alpha = 0.06f)
-            var y = spacingPx * 0.5f
-            while (y < h) {
-                var x = spacingPx * 0.5f
-                while (x < w) {
-                    drawCircle(
-                        color = dotColor,
-                        radius = dotRadius,
-                        center = Offset(x, y)
-                    )
-                    x += spacingPx
+                // Halo secundario superior izquierdo
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            secondaryColor.copy(alpha = 0.22f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.14f, h * 0.10f),
+                        radius = w * 0.85f
+                    ),
+                    radius = w * 0.85f,
+                    center = Offset(w * 0.14f, h * 0.10f)
+                )
+
+                // Halo primario inferior derecho
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryColor.copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.90f, h * 0.82f),
+                        radius = w * 0.80f
+                    ),
+                    radius = w * 0.80f,
+                    center = Offset(w * 0.90f, h * 0.82f)
+                )
+
+                // Destello lateral tenue
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.08f),
+                            Color.Transparent
+                        ),
+                        center = Offset(w * 0.95f, h * 0.36f),
+                        radius = w * 0.60f
+                    ),
+                    radius = w * 0.60f,
+                    center = Offset(w * 0.95f, h * 0.36f)
+                )
+
+                // Rejilla sutil de puntos cada 28.dp
+                val spacingPx = 28.dp.toPx()
+                val dotRadius = 1.dp.toPx()
+                val dotColor = primaryColor.copy(alpha = 0.06f)
+                var y = spacingPx * 0.5f
+                while (y < h) {
+                    var x = spacingPx * 0.5f
+                    while (x < w) {
+                        drawCircle(
+                            color = dotColor,
+                            radius = dotRadius,
+                            center = Offset(x, y)
+                        )
+                        x += spacingPx
+                    }
+                    y += spacingPx
                 }
-                y += spacingPx
             }
         }
 
@@ -190,6 +246,8 @@ fun CyberAnalyzingCard(
     url: String,
     modifier: Modifier = Modifier
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
     val transition = rememberInfiniteTransition(label = "cyber_scanner")
     val sweepFraction by transition.animateFloat(
         initialValue = -0.35f,
@@ -203,8 +261,8 @@ fun CyberAnalyzingCard(
 
     GlassCard(
         modifier = modifier,
-        glowColor = NeonCyan,
-        secondaryGlowColor = ElectricViolet,
+        glowColor = primaryColor,
+        secondaryGlowColor = secondaryColor,
         contentPadding = PaddingValues(16.dp)
     ) {
         Row(
@@ -213,7 +271,7 @@ fun CyberAnalyzingCard(
         ) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
-                color = NeonCyan,
+                color = primaryColor,
                 strokeWidth = 2.4.dp
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -229,7 +287,7 @@ fun CyberAnalyzingCard(
                 Text(
                     text = "Extrayendo formatos, calidades e imágenes",
                     style = MaterialTheme.typography.bodySmall,
-                    color = NeonCyan
+                    color = primaryColor
                 )
                 if (url.isNotBlank()) {
                     Text(
@@ -252,7 +310,7 @@ fun CyberAnalyzingCard(
                 .height(8.dp)
                 .clip(trackShape)
                 .background(TrackDark)
-                .border(1.dp, NeonCyan.copy(alpha = 0.28f), trackShape)
+                .border(1.dp, primaryColor.copy(alpha = 0.28f), trackShape)
         ) {
             val barWidth = maxWidth * 0.35f
             val offsetX = maxWidth * sweepFraction
@@ -265,8 +323,8 @@ fun CyberAnalyzingCard(
                     .background(
                         brush = Brush.horizontalGradient(
                             colors = listOf(
-                                ElectricViolet,
-                                NeonCyan,
+                                secondaryColor,
+                                primaryColor,
                                 NeonMagenta
                             )
                         )

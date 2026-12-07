@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,7 +23,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.diego.superviper.ui.theme.ElectricViolet
 import com.diego.superviper.ui.theme.NeonCyan
-import com.diego.superviper.ui.theme.SurfaceDark
 
 /**
  * Tarjeta semitransparente estilo cristal con borde neón degradado y resplandor cian.
@@ -36,6 +36,7 @@ fun GlassCard(
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val shape = RoundedCornerShape(cornerRadius)
     val borderBrush = Brush.linearGradient(
         colors = listOf(
@@ -61,8 +62,8 @@ fun GlassCard(
             .background(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        SurfaceDark.copy(alpha = 0.84f),
-                        SurfaceDark.copy(alpha = 0.68f)
+                        surfaceColor.copy(alpha = 0.84f),
+                        surfaceColor.copy(alpha = 0.68f)
                     )
                 )
             )
