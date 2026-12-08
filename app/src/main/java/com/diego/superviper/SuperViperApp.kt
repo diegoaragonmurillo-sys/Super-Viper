@@ -13,6 +13,7 @@ import com.diego.superviper.data.settings.AppSettingsRepository
 import com.diego.superviper.data.updater.AppUpdateRepository
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -126,9 +127,11 @@ class SuperViperApp : Application(), ImageLoaderFactory {
                 }
 
                 _initState.value = EngineInitState.Ready
-            } catch (e: Exception) {
-                Log.e(TAG, "Error al inicializar el motor yt-dlp + FFmpeg", e)
-                val detail = e.localizedMessage?.takeIf { it.isNotBlank() }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error al inicializar el motor yt-dlp + FFmpeg", t)
+                val detail = t.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Error desconocido al iniciar los binarios."
                 _initState.value = EngineInitState.Error(
                     "No se pudo inicializar el motor yt-dlp + FFmpeg: $detail"

@@ -275,9 +275,6 @@ fun SuperViperNav(
             settingsUiState.availableAppUpdate?.let { updateInfo ->
                 AppUpdateDialog(
                     updateInfo = updateInfo,
-                    downloadState = settingsUiState.appUpdateDownloadState,
-                    onStartDownload = settingsViewModel::startAppUpdateDownload,
-                    onCancelDownload = settingsViewModel::cancelAppUpdateDownload,
                     onDismiss = settingsViewModel::dismissUpdateDialog
                 )
             }

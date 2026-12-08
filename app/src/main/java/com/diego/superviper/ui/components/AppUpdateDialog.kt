@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,67 +27,37 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.diego.superviper.domain.model.AppUpdateDownloadState
 import com.diego.superviper.domain.model.AppUpdateInfo
 import com.diego.superviper.ui.theme.DeepSpaceBackground
-import com.diego.superviper.ui.theme.NeonError
 import com.diego.superviper.ui.theme.NeonSuccess
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
-import java.io.File
 import java.util.Locale
 
 /**
- * Diálogo futurista para mostrar una nueva versión publicada en GitHub Releases,
- * descargar el APK adecuado al dispositivo y lanzar el instalador nativo.
+ * Diálogo futurista para mostrar una nueva versión publicada en GitHub Releases y
+ * abrir la descarga directa del APK exacto para la arquitectura del teléfono.
  */
 @Composable
 fun AppUpdateDialog(
     updateInfo: AppUpdateInfo,
-    downloadState: AppUpdateDownloadState,
-    onStartDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
 
-    var canInstall by remember { mutableStateOf(canInstallUnknownPackages(context)) }
-
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                canInstall = canInstallUnknownPackages(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            dismissOnBackPress = downloadState !is AppUpdateDownloadState.Downloading,
-            dismissOnClickOutside = downloadState !is AppUpdateDownloadState.Downloading,
-            usePlatformDefaultWidth = false
-        )
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         GlassCard(
             modifier = Modifier
@@ -121,18 +90,16 @@ fun AppUpdateDialog(
                     )
                 }
 
-                if (downloadState !is AppUpdateDownloadState.Downloading) {
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(30.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cerrar",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
@@ -185,129 +152,50 @@ fun AppUpdateDialog(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            when (downloadState) {
-                is AppUpdateDownloadState.Idle -> {
-                    if (updateInfo.apkDownloadUrl != null) {
-                        NeonButton(
-                            text = "Descargar actualización",
-                            onClick = onStartDownload,
-                            leadingIcon = Icons.Rounded.Download,
-                            primaryColor = primaryColor,
-                            secondaryColor = secondaryColor
-                        )
-                    } else {
-                        NeonButton(
-                            text = "Abrir en GitHub",
-                            onClick = { openExternalUrl(context, updateInfo.htmlUrl) },
-                            leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                            primaryColor = primaryColor,
-                            secondaryColor = secondaryColor
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            text = "Más tarde",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextSecondary
-                        )
-                    }
-                }
+            val targetDownloadUrl = updateInfo.apkDownloadUrl ?: updateInfo.htmlUrl
+            val primaryLabel = if (updateInfo.apkDownloadUrl != null) {
+                "Descargar APK (${updateInfo.matchedAbi ?: "GitHub"})"
+            } else {
+                "Abrir en GitHub"
+            }
 
-                is AppUpdateDownloadState.Downloading -> {
-                    val downloadedMb = formatBytesAsMb(downloadState.downloadedBytes) ?: "0.0 MB"
-                    val totalMb = formatBytesAsMb(downloadState.totalBytes)
-                    val label = if (totalMb != null) {
-                        "Descargando APK ($downloadedMb / $totalMb)"
-                    } else {
-                        "Descargando APK ($downloadedMb)"
-                    }
-                    NeonProgressBar(
-                        progress = downloadState.progress,
-                        statusLabel = label
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    NeonButton(
-                        text = "Cancelar descarga",
-                        onClick = onCancelDownload,
-                        isOutlined = true,
-                        primaryColor = NeonError,
-                        secondaryColor = NeonError
-                    )
-                }
+            NeonButton(
+                text = primaryLabel,
+                onClick = {
+                    openExternalUrl(context, targetDownloadUrl)
+                    onDismiss()
+                },
+                leadingIcon = if (updateInfo.apkDownloadUrl != null) {
+                    Icons.Rounded.Download
+                } else {
+                    Icons.AutoMirrored.Rounded.OpenInNew
+                },
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor
+            )
 
-                is AppUpdateDownloadState.ReadyToInstall -> {
-                    val apkFile = File(downloadState.apkFilePath)
-                    if (!canInstall) {
-                        Text(
-                            text = "Android requiere permitir la instalación desde Super_Viper para completar la actualización sin perder tus datos.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        NeonButton(
-                            text = "Permitir e instalar",
-                            onClick = {
-                                if (canInstallUnknownPackages(context)) {
-                                    canInstall = true
-                                    installApkFile(context, apkFile)
-                                } else {
-                                    openInstallPermissionSettings(context)
-                                }
-                            },
-                            leadingIcon = Icons.Rounded.InstallMobile,
-                            primaryColor = NeonSuccess,
-                            secondaryColor = primaryColor
-                        )
-                    } else {
-                        NeonButton(
-                            text = "Instalar ahora",
-                            onClick = { installApkFile(context, apkFile) },
-                            leadingIcon = Icons.Rounded.InstallMobile,
-                            primaryColor = NeonSuccess,
-                            secondaryColor = primaryColor
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.align(Alignment.End)
-                    ) {
-                        Text(
-                            text = "Cerrar",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextSecondary
-                        )
-                    }
-                }
+            if (updateInfo.apkDownloadUrl != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                NeonButton(
+                    text = "Ver notas en GitHub",
+                    onClick = { openExternalUrl(context, updateInfo.htmlUrl) },
+                    isOutlined = true,
+                    leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    primaryColor = secondaryColor,
+                    secondaryColor = primaryColor
+                )
+            }
 
-                is AppUpdateDownloadState.Error -> {
-                    Text(
-                        text = downloadState.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NeonError
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    NeonButton(
-                        text = "Reintentar descarga",
-                        onClick = onStartDownload,
-                        leadingIcon = Icons.Rounded.Download,
-                        primaryColor = primaryColor,
-                        secondaryColor = secondaryColor
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    NeonButton(
-                        text = "Abrir en GitHub",
-                        onClick = { openExternalUrl(context, updateInfo.htmlUrl) },
-                        isOutlined = true,
-                        leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
-                        primaryColor = secondaryColor,
-                        secondaryColor = primaryColor
-                    )
-                }
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Text(
+                    text = "Más tarde",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
             }
         }
     }
@@ -316,7 +204,7 @@ fun AppUpdateDialog(
 @Composable
 private fun InfoBadge(
     text: String,
-    accentColor: androidx.compose.ui.graphics.Color
+    accentColor: Color
 ) {
     Box(
         modifier = Modifier

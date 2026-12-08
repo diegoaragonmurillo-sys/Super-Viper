@@ -9,22 +9,18 @@ import com.diego.superviper.domain.model.AppUpdateInfo
 import com.diego.superviper.domain.model.ReleaseApkAsset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * Repositorio encargado de consultar GitHub Releases, comparar versiones semánticas
- * y descargar el APK correspondiente a la arquitectura del dispositivo.
+ * y seleccionar el enlace de descarga del APK ideal para la arquitectura del dispositivo.
  */
 class AppUpdateRepository(
-    private val appContext: Context
+    @Suppress("UNUSED_PARAMETER") private val appContext: Context
 ) {
 
     /**
@@ -113,116 +109,6 @@ class AppUpdateRepository(
         }
     }
 
-    /**
-     * Descarga el APK de [info] en `cacheDir/updates`, siguiendo redirecciones de GitHub.
-     */
-    suspend fun downloadUpdateApk(
-        info: AppUpdateInfo,
-        onProgress: (Float, Long, Long) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        val downloadUrl = info.apkDownloadUrl
-            ?: return@withContext Result.failure(
-                IllegalStateException("Este Release no contiene ningún archivo APK descargable.")
-            )
-
-        val updatesDir = File(appContext.cacheDir, UPDATES_DIR_NAME).apply { mkdirs() }
-        // Limpiar descargas previas antes de bajar una versión nueva
-        updatesDir.listFiles()?.forEach { oldFile ->
-            if (oldFile.name.endsWith(".apk", ignoreCase = true) ||
-                oldFile.name.endsWith(".part", ignoreCase = true)
-            ) {
-                oldFile.delete()
-            }
-        }
-
-        val safeName = (info.apkFileName ?: "SuperViper-${info.latestVersion}.apk")
-            .substringAfterLast('/')
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val partFile = File(updatesDir, "$safeName.part")
-        val finalFile = File(updatesDir, safeName)
-
-        var connection: HttpURLConnection? = null
-        try {
-            connection = openFollowingRedirects(downloadUrl, info.currentVersion)
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext Result.failure(
-                    IllegalStateException("Error al descargar el APK (HTTP $code).")
-                )
-            }
-
-            val totalBytes = connection.contentLengthLong.takeIf { it > 0L } ?: info.apkSizeBytes
-            var downloadedBytes = 0L
-
-            connection.inputStream.use { input ->
-                FileOutputStream(partFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloadedBytes += read
-                        val progress = if (totalBytes > 0L) {
-                            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        onProgress(progress, downloadedBytes, totalBytes)
-                    }
-                    output.flush()
-                }
-            }
-
-            if (finalFile.exists()) {
-                finalFile.delete()
-            }
-            if (!partFile.renameTo(finalFile)) {
-                partFile.copyTo(finalFile, overwrite = true)
-                partFile.delete()
-            }
-            Result.success(finalFile)
-        } catch (ce: CancellationException) {
-            partFile.delete()
-            throw ce
-        } catch (e: Exception) {
-            Log.e(TAG, "Error descargando APK de actualización", e)
-            partFile.delete()
-            Result.failure(e)
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    private fun openFollowingRedirects(
-        initialUrl: String,
-        currentVersion: String
-    ): HttpURLConnection {
-        var url = initialUrl
-        repeat(MAX_REDIRECTS) {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                requestMethod = "GET"
-                connectTimeout = TIMEOUT_MS
-                readTimeout = DOWNLOAD_READ_TIMEOUT_MS
-                setRequestProperty("User-Agent", "SuperViper-Android/$currentVersion")
-                setRequestProperty("Accept", "application/octet-stream")
-            }
-            val status = conn.responseCode
-            if (status in REDIRECT_CODES) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank()) {
-                    throw IllegalStateException("Redirección sin destino válido (HTTP $status).")
-                }
-                url = URL(URL(url), location).toString()
-            } else {
-                return conn
-            }
-        }
-        throw IllegalStateException("Demasiadas redirecciones al descargar el APK.")
-    }
-
     private fun parseAssets(assetsArray: JSONArray?): List<ReleaseApkAsset> {
         if (assetsArray == null) return emptyList()
         val list = ArrayList<ReleaseApkAsset>(assetsArray.length())
@@ -244,11 +130,7 @@ class AppUpdateRepository(
 
     companion object {
         private const val TAG = "SuperViperUpdater"
-        private const val UPDATES_DIR_NAME = "updates"
         private const val TIMEOUT_MS = 12_000
-        private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
-        private const val MAX_REDIRECTS = 5
-        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
         const val GITHUB_OWNER = "diegoaragonmurillo-sys"
         const val GITHUB_REPO = "Super-Viper"

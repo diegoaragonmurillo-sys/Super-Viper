@@ -16,15 +16,12 @@ import com.diego.superviper.data.updater.AppUpdateRepository
 import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.domain.model.AppUpdateCheckResult
-import com.diego.superviper.domain.model.AppUpdateDownloadState
 import com.diego.superviper.domain.model.AppUpdateInfo
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.EngineUpdateResult
 import com.diego.superviper.domain.model.VideoQuality
 import com.diego.superviper.domain.model.YtDlpChannel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +47,6 @@ data class SettingsUiState(
     val availableAppUpdate: AppUpdateInfo? = null,
     val appUpdateMessage: String? = null,
     val appUpdateIsError: Boolean = false,
-    val appUpdateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
     val showUpdateDialog: Boolean = false
 )
 
@@ -68,8 +64,6 @@ class SettingsViewModel(
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
-
-    private var appUpdateDownloadJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -304,7 +298,6 @@ class SettingsViewModel(
                             availableAppUpdate = result.info,
                             appUpdateMessage = "Nueva versión disponible: v${result.info.latestVersion}",
                             appUpdateIsError = false,
-                            appUpdateDownloadState = AppUpdateDownloadState.Idle,
                             showUpdateDialog = true
                         )
                     }
@@ -360,82 +353,7 @@ class SettingsViewModel(
     }
 
     fun dismissUpdateDialog() {
-        appUpdateDownloadJob?.cancel()
-        appUpdateDownloadJob = null
-        _uiState.update { state ->
-            state.copy(
-                showUpdateDialog = false,
-                appUpdateDownloadState = if (state.appUpdateDownloadState is AppUpdateDownloadState.Downloading) {
-                    AppUpdateDownloadState.Idle
-                } else {
-                    state.appUpdateDownloadState
-                }
-            )
-        }
-    }
-
-    fun startAppUpdateDownload() {
-        val info = _uiState.value.availableAppUpdate ?: return
-        if (_uiState.value.appUpdateDownloadState is AppUpdateDownloadState.Downloading) return
-
-        appUpdateDownloadJob?.cancel()
-        appUpdateDownloadJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    appUpdateDownloadState = AppUpdateDownloadState.Downloading(
-                        progress = 0f,
-                        downloadedBytes = 0L,
-                        totalBytes = info.apkSizeBytes
-                    )
-                )
-            }
-            try {
-                val result = updateRepository.downloadUpdateApk(info) { progress, downloaded, total ->
-                    _uiState.update {
-                        it.copy(
-                            appUpdateDownloadState = AppUpdateDownloadState.Downloading(
-                                progress = progress,
-                                downloadedBytes = downloaded,
-                                totalBytes = total
-                            )
-                        )
-                    }
-                }
-                result.fold(
-                    onSuccess = { apkFile ->
-                        _uiState.update {
-                            it.copy(
-                                appUpdateDownloadState = AppUpdateDownloadState.ReadyToInstall(
-                                    apkFile.absolutePath
-                                )
-                            )
-                        }
-                    },
-                    onFailure = { err ->
-                        _uiState.update {
-                            it.copy(
-                                appUpdateDownloadState = AppUpdateDownloadState.Error(
-                                    err.localizedMessage?.takeIf { msg -> msg.isNotBlank() }
-                                        ?: "No se pudo descargar el archivo APK."
-                                )
-                            )
-                        }
-                    }
-                )
-            } catch (_: CancellationException) {
-                _uiState.update {
-                    it.copy(appUpdateDownloadState = AppUpdateDownloadState.Idle)
-                }
-            }
-        }
-    }
-
-    fun cancelAppUpdateDownload() {
-        appUpdateDownloadJob?.cancel()
-        appUpdateDownloadJob = null
-        _uiState.update {
-            it.copy(appUpdateDownloadState = AppUpdateDownloadState.Idle)
-        }
+        _uiState.update { it.copy(showUpdateDialog = false) }
     }
 
     companion object {

@@ -34,20 +34,3 @@ sealed interface AppUpdateCheckResult {
     data class NoReleasesYet(val currentVersion: String) : AppUpdateCheckResult
     data class Error(val message: String) : AppUpdateCheckResult
 }
-
-/**
- * Estado de descarga e instalación del APK de actualización dentro de la app.
- */
-sealed interface AppUpdateDownloadState {
-    data object Idle : AppUpdateDownloadState
-
-    data class Downloading(
-        val progress: Float,
-        val downloadedBytes: Long,
-        val totalBytes: Long
-    ) : AppUpdateDownloadState
-
-    data class ReadyToInstall(val apkFilePath: String) : AppUpdateDownloadState
-
-    data class Error(val message: String) : AppUpdateDownloadState
-}
