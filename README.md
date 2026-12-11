@@ -31,32 +31,40 @@
 
 ## ✨ Características principales
 
-- **🎬 Video MP4 con selector de calidad**
-  Elige entre **Máxima**, **1080p**, **720p**, **480p** o **360p** según las resoluciones disponibles del enlace, con combinación automática de video + audio en MP4 mediante `FFmpeg`.
-- **🎵 Extracción de audio (MP3 / M4A)**
-  Convierte cualquier video compatible en pista de audio **MP3** o **M4A** de alta calidad con un toque.
+- **🔍 Buscador integrado de YouTube**
+  Escribe directamente el nombre de un video o canción en la barra principal para buscar resultados en YouTube con miniatura, canal y duración sin salir de la app.
+- **🎬 Video MP4 con selector de calidad y peso estimado**
+  Elige entre **Máxima**, **1080p**, **720p**, **480p** o **360p** viendo el **tamaño aproximado (`~42 MB`, `~18 MB`)** antes de descargar, con combinación automática de video + audio en MP4 mediante `FFmpeg`.
+- **🎵 Audio en MP3 / M4A / FLAC / WAV + Bitrate + Portada cuadrada y Letras**
+  Extrae música en **MP3**, **M4A** (`128 / 192 / 320 kbps`) o sin pérdida (**FLAC / WAV**). Incrusta automáticamente **carátula cuadrada `600×600` (ID3v2.3)**, artista/título, letra sincronizada (`.lrc` / `USLT` si está disponible) y guarda en **`Music/SuperViper`** para que aparezca con portada en cualquier reproductor de Android.
+- **▶️ Reproductor integrado de Audio y Video**
+  Escucha tus audios descargados desde el **mini-reproductor flotante** con ecualizador neón y reproduce videos en un visor nativo sin salir de Super_Viper.
+- **🛠️ Estudio FFmpeg local (sin internet)**
+  Convierte videos de tu galería a **MP3**, crea **GIFs animados (12 fps)** o **comprime MP4 a 720p para WhatsApp** directamente en tu teléfono usando el `FFmpeg` embebido.
+- **📦 Descarga masiva (Modo Lote) y subcarpetas por plataforma**
+  Pega varios enlaces (uno por línea) para encolarlos todos en un toque, y activa en Ajustes la organización automática en subcarpetas (`YouTube`, `Instagram`, `TikTok`, `X`, `Facebook`, `Reddit`).
 - **🖼️ Imágenes individuales y carruseles (fotos o mixtos)**
   Analiza publicaciones con múltiples diapositivas (como carruseles de Instagram o galerías web), previsualiza cada elemento en un carrusel horizontal, selecciona los que quieras (o descarga uno por separado) y guarda automáticamente las fotos en **`Pictures/SuperViper`** para que aparezcan al instante en tu **Galería**.
-- **🚀 Hoja flotante al compartir (estilo Snaptube)**
-  Comparte un enlace desde cualquier app (**Compartir → Super_Viper**) para abrir un *Bottom Sheet* flotante transparente encima de la aplicación actual, sin salir de ella, con todas las opciones de formato y calidad listas.
+- **🚀 Hoja flotante deslizable al compartir + Descarga en 1 toque**
+  Comparte un enlace desde cualquier app (**Compartir → Super_Viper**) para abrir un *Bottom Sheet* flotante deslizable hacia abajo encima de la aplicación actual, con soporte opcional de **descarga automática en 1 toque** configurable en Ajustes.
+- **⏭️ Saltar patrocinadores e intros en YouTube (SponsorBlock)**
+  Activa en Ajustes el recorte automático de sponsors, intros, outros y autopromociones en videos de YouTube.
 - **📡 Descarga en segundo plano con notificaciones**
-  Pulsa **Segundo plano** en la hoja flotante y sigue navegando mientras `DownloadForegroundService` completa la descarga con barra de progreso en vivo, botón **Cancelar** y acceso directo al archivo al finalizar.
+  Pulsa **Segundo plano** en la hoja flotante (o deslízala hacia abajo) y sigue navegando mientras `DownloadForegroundService` completa la descarga con barra de progreso en vivo, botón **Cancelar** y acceso directo al archivo al finalizar.
 - **🌐 Playlists completas y detector inteligente de portapapeles**
   Detecta enlaces de YouTube con lista para cargar la playlist completa en un toque, y reconoce URLs copiadas al volver a la app para analizarlas al instante.
 - **📥 Cola de descargas FIFO y modo Solo Wi-Fi**
   Encola múltiples descargas mientras otra está en curso, elimina elementos pendientes cuando quieras y protege tus datos móviles activando **Solo Wi-Fi** en Ajustes.
 - **✂️ Recorte de clips (Trim)**
   Define un rango `inicio`–`fin` (`mm:ss`) antes de descargar para guardar únicamente el fragmento exacto que necesitas.
-- **🏷️ Metadatos/portadas MP3-M4A y subtítulos incrustados**
-  Incrusta automáticamente la carátula y etiquetas de título/autor en archivos de audio, además de subtítulos en español/inglés dentro de los MP4.
-- **🍪 Sesiones locales (Cookies vía WebView)**
-  Inicia sesión de forma 100 % local en YouTube, Instagram, TikTok, X o Facebook para analizar contenido privado o con restricción de edad sin compartir credenciales fuera del dispositivo.
-- **🗂️ Historial con compartir y limpieza inteligente**
-  Consulta el almacenamiento acumulado, filtra por **Todos / Videos / Audio / Imágenes**, busca por título, comparte archivos descargados al instante, detecta archivos borrados (`No encontrado`) y limpia registros huérfanos en un toque.
-- **🎨 Temas de color, fondo personalizado y widgets**
-  Personaliza el estilo con **6 paletas neón**, coloca una **foto de tu galería como fondo** con control de oscurecimiento y controla todo desde **2 widgets** en tu pantalla de inicio.
+- **🍪 Sesiones locales (Cookies vía WebView) + Fallback de Instagram Embed**
+  Inicia sesión de forma 100 % local en YouTube, Instagram, TikTok, X o Facebook (incluso con botón directo en el aviso de error) para analizar contenido privado o con restricción de edad/audiencia sin compartir credenciales fuera del dispositivo.
+- **🗂️ Historial con reproductor, compartir y limpieza inteligente**
+  Consulta el almacenamiento acumulado, filtra por **Todos / Videos / Audio / Imágenes**, busca por título, reproduce o comparte archivos descargados al instante, detecta archivos borrados (`No encontrado`) y limpia registros huérfanos en un toque.
+- **🎨 Temas de color, fondo personalizado, animaciones y widgets**
+  Personaliza el estilo con **6 paletas neón**, coloca una **foto de tu galería como fondo** con control de oscurecimiento, disfruta transiciones y animaciones fluidas y controla todo desde **2 widgets** en tu pantalla de inicio.
 - **🔄 Auto-actualizador de la app, canal Stable / Nightly y caché**
-  La app verifica automáticamente **GitHub Releases** al iniciar o desde **Ajustes**, descarga únicamente el APK de tu arquitectura (`arm64-v8a`, etc.) y lanza el instalador de Android sin perder tu historial ni temas; además permite actualizar `yt-dlp` entre canal **Stable / Nightly** y limpiar la caché temporal.
+  La app verifica automáticamente **GitHub Releases** al iniciar o desde **Ajustes** y abre la descarga directa del APK exacto para tu arquitectura (`arm64-v8a`, etc.) sin perder tu historial ni temas; además permite actualizar `yt-dlp` entre canal **Stable / Nightly** y limpiar la caché temporal.
 
 ---
 
@@ -67,7 +75,7 @@
 - **Pestaña Ajustes**:
   - **6 temas de color neón**: *Cyber Viper*, *Neon Crimson*, *Electric Ocean*, *Solar Amber*, *Royal Violet* y *Emerald Matrix*.
   - **Imagen de fondo personalizada**: selecciona cualquier imagen de tu galería y ajusta la opacidad del velo oscuro para mantener la legibilidad.
-  - **Preferencias de descarga**: modo y calidad por defecto, Solo Wi-Fi, metadatos/portada en audio, subtítulos automáticos, cookies locales, canal `yt-dlp` (**Stable / Nightly**) y limpiador de caché.
+  - **Preferencias de descarga**: formato inicial (`MP4 / MP3 / M4A / FLAC / WAV`), bitrate de audio (`128 / 192 / 320 kbps`), calidad de video, Solo Wi-Fi, portadas/metadatos y letras en audio, subtítulos, organización por plataforma, descarga en 1 toque al compartir, **SponsorBlock**, cookies locales, canal `yt-dlp` (**Stable / Nightly**) y limpiador de caché.
 
 ---
 
@@ -75,7 +83,7 @@
 
 | Plataforma | Contenido soportado | Destino en el celular |
 | :--- | :--- | :--- |
-| **YouTube** | Videos (hasta 1080p/Máxima), Shorts, Audio MP3 / M4A | `Descargas/SuperViper` |
+| **YouTube** | Búsqueda directa, Videos (hasta 1080p/Máxima), Shorts, MP3 / M4A / FLAC / WAV + SponsorBlock | `Descargas` / `Música` |
 | **Instagram** | Reels, Videos, Fotos individuales y Carruseles mixtos | `Descargas` / `Galería` |
 | **TikTok** | Videos, Audio MP3 / M4A y publicaciones con fotos | `Descargas` / `Galería` |
 | **X (Twitter)** | Videos, GIFs e imágenes | `Descargas` / `Galería` |
@@ -158,10 +166,12 @@ com.diego.superviper/
 ├── ShareSheetActivity.kt       # Hoja inferior flotante transparente para ACTION_SEND
 ├── domain/model/               # MediaInfo, MediaAsset, DownloadItem, AppSettings, AppBackgroundPreset
 ├── data/
-│   ├── downloader/             # MediaDownloaderRepository, DownloadCoordinator (cola FIFO), DownloadForegroundService
+│   ├── downloader/             # MediaDownloaderRepository, DownloadCoordinator (cola FIFO + lote), DownloadForegroundService
 │   ├── history/                # DownloadHistoryRepository (DataStore + sync widgets)
+│   ├── player/                 # InAppMediaPlayerController (reproductor de audio integrado)
 │   ├── settings/               # AppSettingsRepository (DataStore + fondo), CookieManagerHelper
-│   └── updater/                # AppUpdateRepository (GitHub Releases + selector ABI + descarga APK)
+│   ├── tools/                  # LocalMediaConverter (Estudio FFmpeg), Id3v23TagWriter (portada + letras ID3v2.3)
+│   └── updater/                # AppUpdateRepository (GitHub Releases + selector ABI)
 ├── widget/                     # QuickDownloadWidgetProvider, DashboardWidgetProvider, SuperViperWidgetUpdater
 └── ui/
     ├── theme/                  # 6 paletas dinámicas, LocalAppPreset y fuentes locales Orbitron / Space Grotesk
