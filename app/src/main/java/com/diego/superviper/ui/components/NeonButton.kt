@@ -1,7 +1,8 @@
 package com.diego.superviper.ui.components
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,9 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,41 +59,52 @@ fun NeonButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !isLoading) 0.97f else 1f,
-        animationSpec = tween(durationMillis = 120),
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed && enabled && !isLoading) 0.95f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
         label = "neon_button_scale"
     )
 
-    val shape = RoundedCornerShape(16.dp)
+    val shape = remember { RoundedCornerShape(16.dp) }
     val isClickable = enabled && !isLoading
     val contentAlpha = if (enabled) 1f else 0.45f
 
-    val backgroundBrush = if (isOutlined) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                SurfaceDark.copy(alpha = 0.7f),
-                SurfaceDark.copy(alpha = 0.7f)
+    val backgroundBrush = remember(isOutlined, primaryColor, secondaryColor) {
+        if (isOutlined) {
+            Brush.horizontalGradient(
+                colors = listOf(
+                    SurfaceDark.copy(alpha = 0.7f),
+                    SurfaceDark.copy(alpha = 0.7f)
+                )
             )
-        )
-    } else {
-        Brush.horizontalGradient(
-            colors = listOf(primaryColor, secondaryColor)
-        )
+        } else {
+            Brush.horizontalGradient(
+                colors = listOf(primaryColor, secondaryColor)
+            )
+        }
     }
 
-    val borderBrush = Brush.horizontalGradient(
-        colors = listOf(
-            primaryColor.copy(alpha = 0.9f),
-            secondaryColor.copy(alpha = 0.9f)
+    val borderBrush = remember(primaryColor, secondaryColor) {
+        Brush.horizontalGradient(
+            colors = listOf(
+                primaryColor.copy(alpha = 0.9f),
+                secondaryColor.copy(alpha = 0.9f)
+            )
         )
-    )
+    }
 
     val contentColor = if (isOutlined) primaryColor else DeepSpaceBackground
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .alpha(contentAlpha)
             .defaultMinSize(minHeight = 52.dp)
             .clip(shape)

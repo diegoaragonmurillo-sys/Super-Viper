@@ -4,6 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +70,7 @@ import com.diego.superviper.EngineInitState
 import com.diego.superviper.data.settings.CookiePlatform
 import com.diego.superviper.data.updater.AppUpdateRepository
 import com.diego.superviper.domain.model.AppBackgroundPreset
+import com.diego.superviper.domain.model.AudioBitrate
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.VideoQuality
 import com.diego.superviper.domain.model.YtDlpChannel
@@ -96,9 +101,13 @@ fun SettingsScreen(
     onChangeBackgroundDim: (Float) -> Unit,
     onSelectDefaultMode: (DownloadMode) -> Unit,
     onSelectDefaultQuality: (VideoQuality) -> Unit,
+    onSelectAudioBitrate: (AudioBitrate) -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
     onToggleEmbedAudioMetadata: (Boolean) -> Unit,
     onToggleEmbedSubtitles: (Boolean) -> Unit,
+    onToggleOrganizeByPlatform: (Boolean) -> Unit,
+    onToggleShareSheetAutoDownload: (Boolean) -> Unit,
+    onToggleSponsorBlock: (Boolean) -> Unit,
     onSavePlatformCookies: (CookiePlatform) -> Unit,
     onClearAllCookies: () -> Unit,
     onSelectYtDlpChannel: (YtDlpChannel) -> Unit,
@@ -160,7 +169,11 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedVisibility(visible = uiState.infoBanner != null) {
+        AnimatedVisibility(
+            visible = uiState.infoBanner != null,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
             uiState.infoBanner?.let { banner ->
                 GlassCard(
                     glowColor = NeonSuccess,
@@ -265,7 +278,11 @@ fun SettingsScreen(
                 }
             }
 
-            AnimatedVisibility(visible = settings.customBackgroundPath != null) {
+            AnimatedVisibility(
+                visible = settings.customBackgroundPath != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Column(modifier = Modifier.padding(top = 14.dp)) {
                     val dimPercent = (settings.backgroundDimAlpha * 100f).roundToInt()
                     Row(
@@ -313,15 +330,40 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(DownloadMode.VIDEO, DownloadMode.AUDIO, DownloadMode.AUDIO_M4A).forEach { mode ->
+                DownloadMode.selectableMediaModes.forEach { mode ->
                     SettingOptionChip(
                         label = mode.label,
                         selected = settings.defaultMode == mode,
-                        accentColor = primaryColor,
-                        onClick = { onSelectDefaultMode(mode) },
+                        accentColor = if (mode.isAudio) NeonMagenta else primaryColor,
+                        onClick = { onSelectDefaultMode(mode) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = "Calidad de audio (MP3 / M4A)",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AudioBitrate.entries.forEach { bitrate ->
+                    SettingOptionChip(
+                        label = bitrate.label,
+                        selected = settings.audioBitrate == bitrate,
+                        accentColor = NeonMagenta,
+                        onClick = { onSelectAudioBitrate(bitrate) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -365,7 +407,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             SettingSwitchRow(
-                title = "Portada y metadatos en MP3/M4A",
+                title = "Portada y metadatos en MP3/M4A/FLAC",
                 subtitle = "Incrusta carátula, título y artista usando FFmpeg",
                 checked = settings.embedAudioMetadata,
                 accentColor = NeonMagenta,
@@ -380,6 +422,36 @@ fun SettingsScreen(
                 checked = settings.embedSubtitles,
                 accentColor = NeonSuccess,
                 onCheckedChange = onToggleEmbedSubtitles
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingSwitchRow(
+                title = "Organizar por plataforma",
+                subtitle = "Guarda en subcarpetas YouTube, Instagram, TikTok, etc.",
+                checked = settings.organizeByPlatform,
+                accentColor = primaryColor,
+                onCheckedChange = onToggleOrganizeByPlatform
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingSwitchRow(
+                title = "Descarga en 1 toque al compartir",
+                subtitle = "Inicia la descarga automáticamente desde la hoja flotante",
+                checked = settings.shareSheetAutoDownload,
+                accentColor = NeonSuccess,
+                onCheckedChange = onToggleShareSheetAutoDownload
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingSwitchRow(
+                title = "Saltar patrocinadores e intros",
+                subtitle = "Recorta sponsors, intros y outros en YouTube (SponsorBlock)",
+                checked = settings.sponsorBlockEnabled,
+                accentColor = NeonMagenta,
+                onCheckedChange = onToggleSponsorBlock
             )
         }
 

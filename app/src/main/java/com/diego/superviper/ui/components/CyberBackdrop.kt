@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.diego.superviper.data.downloader.MediaDownloaderRepository
 import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.ui.theme.NeonMagenta
 import com.diego.superviper.ui.theme.TextPrimary
@@ -252,20 +253,44 @@ fun NeonPulseDot(
 
 /**
  * Tarjeta animada mostrada mientras yt-dlp extrae metadatos; el barrido corre en fase Draw sin re-layout.
+ * Oculta URLs crudas para mantener una apariencia limpia y muestra el nombre de la plataforma detectada.
  */
 @Composable
 fun CyberAnalyzingCard(
     url: String,
+    customTitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
+    val platformLabel = remember(url) {
+        val trimmed = url.trim()
+        if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            val resolved = MediaDownloaderRepository.resolvePlatformFolder(trimmed)
+            if (resolved == "Otros") null else resolved
+        } else {
+            null
+        }
+    }
+    val headlineText = customTitle ?: if (platformLabel != null) {
+        "Conectando con $platformLabel..."
+    } else {
+        "Analizando contenido..."
+    }
+    val subtitleText = if (customTitle != null) {
+        "Obteniendo resultados desde YouTube"
+    } else {
+        "Preparando calidades, formatos y vista previa"
+    }
+
     val transition = rememberInfiniteTransition(label = "cyber_scanner")
     val sweepFractionState = transition.animateFloat(
         initialValue = -0.35f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "scanner_sweep"
@@ -292,24 +317,19 @@ fun CyberAnalyzingCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Analizando enlace...",
+                    text = headlineText,
                     style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Extrayendo formatos, calidades e imágenes",
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = primaryColor
+                    color = primaryColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (url.isNotBlank()) {
-                    Text(
-                        text = url,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
 

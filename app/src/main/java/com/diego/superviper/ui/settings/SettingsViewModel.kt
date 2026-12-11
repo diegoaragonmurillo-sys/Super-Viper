@@ -17,6 +17,7 @@ import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.domain.model.AppUpdateCheckResult
 import com.diego.superviper.domain.model.AppUpdateInfo
+import com.diego.superviper.domain.model.AudioBitrate
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.EngineUpdateResult
 import com.diego.superviper.domain.model.VideoQuality
@@ -105,6 +106,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setDefaultQuality(quality) }
     }
 
+    fun setAudioBitrate(bitrate: AudioBitrate) {
+        viewModelScope.launch { settingsRepository.setAudioBitrate(bitrate) }
+    }
+
     fun setWifiOnly(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setWifiOnly(enabled) }
     }
@@ -115,6 +120,18 @@ class SettingsViewModel(
 
     fun setEmbedSubtitles(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setEmbedSubtitles(enabled) }
+    }
+
+    fun setOrganizeByPlatform(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setOrganizeByPlatform(enabled) }
+    }
+
+    fun setShareSheetAutoDownload(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setShareSheetAutoDownload(enabled) }
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setSponsorBlockEnabled(enabled) }
     }
 
     fun setYtDlpChannel(channel: YtDlpChannel) {

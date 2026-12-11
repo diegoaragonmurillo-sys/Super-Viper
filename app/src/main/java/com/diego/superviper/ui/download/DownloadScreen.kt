@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -49,15 +50,19 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.GifBox
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
@@ -107,19 +112,26 @@ import coil.compose.AsyncImage
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.R
 import com.diego.superviper.data.downloader.QueuedDownloadSummary
+import com.diego.superviper.data.settings.CookiePlatform
+import com.diego.superviper.data.tools.LocalConversionTool
+import com.diego.superviper.domain.model.AudioBitrate
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.MediaAsset
 import com.diego.superviper.domain.model.MediaAssetType
 import com.diego.superviper.domain.model.MediaInfo
 import com.diego.superviper.domain.model.VideoQuality
+import com.diego.superviper.domain.model.YoutubeSearchResult
+import com.diego.superviper.ui.components.AnimatedCounterText
 import com.diego.superviper.ui.components.CyberAnalyzingCard
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
 import com.diego.superviper.ui.components.NeonProgressBar
 import com.diego.superviper.ui.components.NeonPulseDot
+import com.diego.superviper.ui.components.VideoPreviewDialog
 import com.diego.superviper.ui.components.openDownloadedFile
 import com.diego.superviper.ui.components.shareDownloadedFile
+import com.diego.superviper.ui.settings.CookieWebViewDialog
 import com.diego.superviper.ui.theme.DeepSpaceBackground
 import com.diego.superviper.ui.theme.ElectricViolet
 import com.diego.superviper.ui.theme.NeonCyan
@@ -167,6 +179,12 @@ fun DownloadScreen(
     onPasteAndAnalyze: (String) -> Unit,
     onClear: () -> Unit,
     onAnalyzeClick: () -> Unit,
+    onEnqueueBatch: () -> Unit,
+    onSelectSearchResult: (YoutubeSearchResult) -> Unit,
+    onClearSearchResults: () -> Unit,
+    onStartLocalConversion: (Uri, LocalConversionTool) -> Unit,
+    onCancelLocalConversion: () -> Unit,
+    onPlayAudio: (DownloadItem) -> Unit,
     onLoadFullPlaylist: () -> Unit,
     onModeSelected: (DownloadMode) -> Unit,
     onQualitySelected: (VideoQuality) -> Unit,
@@ -180,6 +198,7 @@ fun DownloadScreen(
     onDownloadSingleAsset: (MediaAsset) -> Unit,
     onRemoveQueuedItem: (String) -> Unit,
     onCancelDownloadClick: () -> Unit,
+    onAuthSessionSaved: (CookiePlatform) -> Unit,
     onDismissMessages: () -> Unit,
     onOpenHistoryTab: () -> Unit,
     modifier: Modifier = Modifier
@@ -189,6 +208,38 @@ fun DownloadScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     var pendingPermissionAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingConversionTool by remember { mutableStateOf<LocalConversionTool?>(null) }
+    var previewVideoItem by remember { mutableStateOf<DownloadItem?>(null) }
+    var loginPlatformDialog by remember { mutableStateOf<CookiePlatform?>(null) }
+
+    loginPlatformDialog?.let { platform ->
+        CookieWebViewDialog(
+            platform = platform,
+            onSaveSession = {
+                loginPlatformDialog = null
+                onAuthSessionSaved(platform)
+            },
+            onDismiss = { loginPlatformDialog = null }
+        )
+    }
+
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val tool = pendingConversionTool
+        pendingConversionTool = null
+        if (uri != null && tool != null) {
+            onStartLocalConversion(uri, tool)
+        }
+    }
+
+    val openDownloadedItemSmart: (DownloadItem) -> Unit = { item ->
+        when {
+            item.mode.isAudio -> onPlayAudio(item)
+            item.mode == DownloadMode.VIDEO -> previewVideoItem = item
+            else -> openDownloadedFile(context, item)
+        }
+    }
 
     // Detector de enlaces en el portapapeles al volver a la app
     var clipboardCheckTrigger by remember { mutableIntStateOf(0) }
@@ -342,10 +393,11 @@ fun DownloadScreen(
                 value = uiState.urlInput,
                 onValueChange = onUrlChanged,
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
+                singleLine = false,
+                maxLines = 4,
                 placeholder = {
                     Text(
-                        text = "Pega aquí el enlace (IG, YT, TikTok, X, playlist...)",
+                        text = "Pega 1 o varios enlaces, o busca en YouTube...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
@@ -362,13 +414,17 @@ fun DownloadScreen(
                     }
                 },
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
+                    keyboardType = KeyboardType.Text,
                     imeAction = ImeAction.Search
                 ),
                 keyboardActions = KeyboardActions(
                     onSearch = {
                         keyboardController?.hide()
-                        onAnalyzeClick()
+                        if (uiState.detectedBatchUrls.size >= 2) {
+                            runWithStoragePermission(onEnqueueBatch)
+                        } else {
+                            onAnalyzeClick()
+                        }
                     }
                 ),
                 shape = RoundedCornerShape(14.dp),
@@ -385,26 +441,85 @@ fun DownloadScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val isBatchMode = uiState.detectedBatchUrls.size >= 2
+            val isSearchQuery = uiState.urlInput.isNotBlank() &&
+                !isBatchMode &&
+                !CLIPBOARD_URL_REGEX.containsMatchIn(uiState.urlInput)
+
+            val primaryButtonText = when {
+                uiState.isAnalyzing -> "Analizando..."
+                uiState.isSearchingYouTube -> "Buscando en YouTube..."
+                isBatchMode -> "Encolar ${uiState.detectedBatchUrls.size} enlaces"
+                isSearchQuery -> "Buscar en YouTube"
+                else -> "Analizar enlace"
+            }
+
             NeonButton(
-                text = if (uiState.isAnalyzing) "Analizando..." else "Analizar enlace",
+                text = primaryButtonText,
                 onClick = {
                     keyboardController?.hide()
-                    onAnalyzeClick()
+                    if (isBatchMode) {
+                        runWithStoragePermission(onEnqueueBatch)
+                    } else {
+                        onAnalyzeClick()
+                    }
                 },
-                isLoading = uiState.isAnalyzing,
+                isLoading = uiState.isAnalyzing || uiState.isSearchingYouTube,
                 enabled = engineState is EngineInitState.Ready && uiState.urlInput.isNotBlank(),
-                leadingIcon = Icons.Rounded.Search,
-                primaryColor = primaryColor,
+                leadingIcon = if (isBatchMode) Icons.AutoMirrored.Rounded.QueueMusic else Icons.Rounded.Search,
+                primaryColor = if (isBatchMode) NeonSuccess else primaryColor,
                 secondaryColor = secondaryColor
             )
         }
 
         AnimatedVisibility(
-            visible = uiState.isAnalyzing,
+            visible = uiState.detectedBatchUrls.size >= 2,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
-            CyberAnalyzingCard(url = uiState.urlInput)
+            BatchQueueCard(
+                urls = uiState.detectedBatchUrls,
+                selectedMode = uiState.selectedMode,
+                selectedQuality = uiState.selectedQuality,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                onModeSelected = onModeSelected,
+                onQualitySelected = onQualitySelected,
+                onEnqueueClick = { runWithStoragePermission(onEnqueueBatch) }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.isAnalyzing || uiState.isSearchingYouTube,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            CyberAnalyzingCard(
+                url = uiState.urlInput,
+                customTitle = if (uiState.isSearchingYouTube) {
+                    "Buscando «${uiState.urlInput.trim()}»..."
+                } else {
+                    null
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = uiState.searchResults.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            YoutubeSearchResultsCard(
+                query = uiState.urlInput,
+                results = uiState.searchResults,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                onSelectResult = { result ->
+                    keyboardController?.hide()
+                    onSelectSearchResult(result)
+                },
+                onClear = onClearSearchResults
+            )
         }
 
         AnimatedVisibility(
@@ -413,13 +528,24 @@ fun DownloadScreen(
             exit = fadeOut() + shrinkVertically()
         ) {
             uiState.errorMessage?.let { message ->
-                StatusFeedbackCard(
-                    title = "No se pudo completar",
-                    message = message,
-                    accentColor = NeonError,
-                    icon = Icons.Rounded.ErrorOutline,
-                    onDismiss = onDismissMessages
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatusFeedbackCard(
+                        title = "No se pudo completar",
+                        message = message,
+                        accentColor = NeonError,
+                        icon = Icons.Rounded.ErrorOutline,
+                        onDismiss = onDismissMessages
+                    )
+                    uiState.authRequiredPlatform?.let { platform ->
+                        NeonButton(
+                            text = "Iniciar sesión en ${platform.label}",
+                            onClick = { loginPlatformDialog = platform },
+                            leadingIcon = Icons.Rounded.Cookie,
+                            primaryColor = NeonSuccess,
+                            secondaryColor = primaryColor
+                        )
+                    }
+                }
             }
         }
 
@@ -432,7 +558,7 @@ fun DownloadScreen(
                 SuccessDownloadCard(
                     message = message,
                     downloadedItem = uiState.lastDownloadedItem,
-                    onOpen = { item -> openDownloadedFile(context, item) },
+                    onOpen = openDownloadedItemSmart,
                     onShare = { item -> shareDownloadedFile(context, item) },
                     onDismiss = onDismissMessages
                 )
@@ -449,6 +575,7 @@ fun DownloadScreen(
                     mediaInfo = info,
                     selectedMode = uiState.selectedMode,
                     selectedQuality = uiState.selectedQuality,
+                    audioBitrate = uiState.audioBitrate,
                     selectedAssetIds = uiState.selectedAssetIds,
                     trimEnabled = uiState.trimEnabled,
                     trimStartInput = uiState.trimStartInput,
@@ -471,7 +598,7 @@ fun DownloadScreen(
             }
         }
 
-        if (uiState.mediaInfo == null && !uiState.isAnalyzing) {
+        if (uiState.mediaInfo == null && !uiState.isAnalyzing && !uiState.isSearchingYouTube && uiState.searchResults.isEmpty()) {
             StatsSummaryRow(
                 recentHistory = recentHistory,
                 primaryColor = primaryColor
@@ -490,11 +617,30 @@ fun DownloadScreen(
                 }
             )
 
+            LocalFfmpegToolsCard(
+                engineReady = engineState is EngineInitState.Ready,
+                isConverting = uiState.isConvertingLocal,
+                activeTool = uiState.activeConversionTool,
+                progress = uiState.conversionProgress,
+                statusText = uiState.conversionStatusText,
+                primaryColor = primaryColor,
+                secondaryColor = secondaryColor,
+                onSelectTool = { tool ->
+                    runWithStoragePermission {
+                        pendingConversionTool = tool
+                        videoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    }
+                },
+                onCancelConversion = onCancelLocalConversion
+            )
+
             if (recentHistory.isNotEmpty()) {
                 RecentDownloadsSection(
                     items = recentHistory.take(5),
                     primaryColor = primaryColor,
-                    onOpenItem = { item -> openDownloadedFile(context, item) },
+                    onOpenItem = openDownloadedItemSmart,
                     onSeeAll = onOpenHistoryTab
                 )
             } else {
@@ -503,6 +649,18 @@ fun DownloadScreen(
         }
 
         Spacer(modifier = Modifier.height(4.dp))
+    }
+
+    previewVideoItem?.let { videoItem ->
+        VideoPreviewDialog(
+            item = videoItem,
+            onShare = { shareDownloadedFile(context, videoItem) },
+            onOpenExternal = {
+                previewVideoItem = null
+                openDownloadedFile(context, videoItem)
+            },
+            onDismiss = { previewVideoItem = null }
+        )
     }
 }
 
@@ -685,15 +843,24 @@ internal fun SuccessDownloadCard(
 
         downloadedItem?.let { item ->
             Spacer(modifier = Modifier.height(12.dp))
+            val actionLabel = when {
+                item.mode.isAudio -> "Escuchar"
+                item.mode == DownloadMode.VIDEO -> "Reproducir"
+                else -> "Abrir"
+            }
+            val actionIcon = when {
+                item.mode.isAudio || item.mode == DownloadMode.VIDEO -> Icons.Rounded.PlayArrow
+                else -> Icons.AutoMirrored.Rounded.OpenInNew
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 NeonButton(
-                    text = "Abrir",
+                    text = actionLabel,
                     onClick = { onOpen(item) },
                     isOutlined = true,
-                    leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    leadingIcon = actionIcon,
                     primaryColor = NeonSuccess,
                     secondaryColor = primaryColor,
                     modifier = Modifier.weight(1f)
@@ -896,9 +1063,7 @@ private fun StatsSummaryRow(
 ) {
     val totalCount = recentHistory.size
     val mediaCount = recentHistory.count {
-        it.mode == DownloadMode.VIDEO ||
-            it.mode == DownloadMode.AUDIO ||
-            it.mode == DownloadMode.AUDIO_M4A
+        it.mode == DownloadMode.VIDEO || it.mode.isAudio
     }
     val imageCount = recentHistory.count { it.mode == DownloadMode.IMAGE }
 
@@ -907,19 +1072,19 @@ private fun StatsSummaryRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         StatMiniCard(
-            value = totalCount.toString(),
+            count = totalCount,
             label = "Descargas",
             accentColor = primaryColor,
             modifier = Modifier.weight(1f)
         )
         StatMiniCard(
-            value = mediaCount.toString(),
+            count = mediaCount,
             label = "Video / Audio",
             accentColor = NeonMagenta,
             modifier = Modifier.weight(1f)
         )
         StatMiniCard(
-            value = imageCount.toString(),
+            count = imageCount,
             label = "Imágenes",
             accentColor = NeonSuccess,
             modifier = Modifier.weight(1f)
@@ -929,7 +1094,7 @@ private fun StatsSummaryRow(
 
 @Composable
 private fun StatMiniCard(
-    value: String,
+    count: Int,
     label: String,
     accentColor: Color,
     modifier: Modifier = Modifier
@@ -946,11 +1111,10 @@ private fun StatMiniCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(
-                text = value,
+            AnimatedCounterText(
+                count = count,
                 style = MaterialTheme.typography.headlineSmall,
-                color = accentColor,
-                maxLines = 1
+                color = accentColor
             )
             Text(
                 text = label,
@@ -974,20 +1138,22 @@ private fun PlatformsGridCard(
         secondaryGlowColor = primaryColor,
         contentPadding = PaddingValues(16.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = "PLATAFORMAS COMPATIBLES",
                 style = MaterialTheme.typography.labelLarge,
-                color = TextPrimary
+                color = TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "Toca para abrir",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary
+                color = TextSecondary,
+                maxLines = 1
             )
         }
 
@@ -1113,15 +1279,15 @@ private fun RecentDownloadMiniCard(
     item: DownloadItem,
     onClick: () -> Unit
 ) {
-    val badgeColor = when (item.mode) {
-        DownloadMode.VIDEO -> NeonCyan
-        DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> NeonMagenta
-        DownloadMode.IMAGE -> NeonSuccess
+    val badgeColor = when {
+        item.mode == DownloadMode.VIDEO -> NeonCyan
+        item.mode.isAudio -> NeonMagenta
+        else -> NeonSuccess
     }
-    val typeIcon = when (item.mode) {
-        DownloadMode.VIDEO -> Icons.Rounded.Movie
-        DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> Icons.Rounded.AudioFile
-        DownloadMode.IMAGE -> Icons.Rounded.Image
+    val typeIcon = when {
+        item.mode == DownloadMode.VIDEO -> Icons.Rounded.Movie
+        item.mode.isAudio -> Icons.Rounded.AudioFile
+        else -> Icons.Rounded.Image
     }
     val shape = RoundedCornerShape(16.dp)
 
@@ -1381,6 +1547,7 @@ internal fun MediaPreviewCard(
     mediaInfo: MediaInfo,
     selectedMode: DownloadMode,
     selectedQuality: VideoQuality,
+    audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
     selectedAssetIds: Set<String>,
     trimEnabled: Boolean,
     trimStartInput: String,
@@ -1487,33 +1654,29 @@ internal fun MediaPreviewCard(
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ModeSelectorChip(
-                    mode = DownloadMode.VIDEO,
-                    selected = selectedMode == DownloadMode.VIDEO,
-                    accentColor = primaryColor,
-                    icon = Icons.Rounded.Movie,
-                    onClick = { onModeSelected(DownloadMode.VIDEO) },
-                    modifier = Modifier.weight(1f)
-                )
-                ModeSelectorChip(
-                    mode = DownloadMode.AUDIO,
-                    selected = selectedMode == DownloadMode.AUDIO,
-                    accentColor = NeonMagenta,
-                    icon = Icons.Rounded.AudioFile,
-                    onClick = { onModeSelected(DownloadMode.AUDIO) },
-                    modifier = Modifier.weight(1f)
-                )
-                ModeSelectorChip(
-                    mode = DownloadMode.AUDIO_M4A,
-                    selected = selectedMode == DownloadMode.AUDIO_M4A,
-                    accentColor = secondaryColor,
-                    icon = Icons.Rounded.AudioFile,
-                    onClick = { onModeSelected(DownloadMode.AUDIO_M4A) },
-                    modifier = Modifier.weight(1f)
-                )
+                DownloadMode.selectableMediaModes.forEach { mode ->
+                    val modeAccent = when (mode) {
+                        DownloadMode.VIDEO -> primaryColor
+                        DownloadMode.AUDIO -> NeonMagenta
+                        DownloadMode.AUDIO_M4A -> secondaryColor
+                        DownloadMode.AUDIO_FLAC -> NeonSuccess
+                        DownloadMode.AUDIO_WAV -> Color(0xFFFFB74D)
+                        DownloadMode.IMAGE -> NeonSuccess
+                    }
+                    ModeSelectorChip(
+                        mode = mode,
+                        selected = selectedMode == mode,
+                        accentColor = modeAccent,
+                        icon = if (mode == DownloadMode.VIDEO) Icons.Rounded.Movie else Icons.Rounded.AudioFile,
+                        onClick = { onModeSelected(mode) },
+                        modifier = Modifier.width(88.dp)
+                    )
+                }
             }
 
             if (selectedMode == DownloadMode.VIDEO) {
@@ -1545,9 +1708,45 @@ internal fun MediaPreviewCard(
                     mediaInfo.availableVideoQualities().forEach { quality ->
                         QualitySelectorChip(
                             quality = quality,
+                            estimatedSize = mediaInfo.formattedEstimatedSize(quality),
                             selected = selectedQuality == quality,
                             primaryColor = primaryColor,
                             onClick = { onQualitySelected(quality) }
+                        )
+                    }
+                }
+            } else if (selectedMode.isAudio) {
+                val estimatedAudioSize = mediaInfo.formattedEstimatedAudioSize(selectedMode, audioBitrate)
+                val audioSpecLabel = when (selectedMode) {
+                    DownloadMode.AUDIO_FLAC -> "FLAC • Sin pérdida"
+                    DownloadMode.AUDIO_WAV -> "WAV • PCM sin compresión"
+                    else -> "${selectedMode.shortLabel} • ${audioBitrate.label}"
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(DeepSpaceBackground.copy(alpha = 0.55f))
+                        .border(1.dp, NeonMagenta.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = audioSpecLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (estimatedAudioSize != null) {
+                        Text(
+                            text = estimatedAudioSize,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonMagenta,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1585,6 +1784,10 @@ internal fun MediaPreviewCard(
                 "audio MP3"
             selectedMode == DownloadMode.AUDIO_M4A ->
                 "audio M4A"
+            selectedMode == DownloadMode.AUDIO_FLAC ->
+                "audio FLAC"
+            selectedMode == DownloadMode.AUDIO_WAV ->
+                "audio WAV"
             else -> ""
         }
 
@@ -1802,8 +2005,13 @@ private fun CarouselSection(
                 "CARRUSEL (${mediaInfo.assets.size} elementos)"
             },
             style = MaterialTheme.typography.labelLarge,
-            color = primaryColor
+            color = primaryColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
+
+        Spacer(modifier = Modifier.width(8.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SmallActionPill(
@@ -1981,7 +2189,9 @@ private fun SmallActionPill(
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = accentColor
+            color = accentColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -2036,6 +2246,7 @@ private fun ModeSelectorChip(
 @Composable
 private fun QualitySelectorChip(
     quality: VideoQuality,
+    estimatedSize: String?,
     selected: Boolean,
     primaryColor: Color,
     onClick: () -> Unit
@@ -2052,19 +2263,428 @@ private fun QualitySelectorChip(
     )
     val shape = RoundedCornerShape(10.dp)
 
-    Box(
+    Column(
         modifier = Modifier
             .clip(shape)
             .background(bgColor)
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
     ) {
         Text(
             text = quality.label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) primaryColor else TextSecondary
+            color = if (selected) primaryColor else TextSecondary,
+            maxLines = 1,
+            softWrap = false
         )
+        if (!estimatedSize.isNullOrBlank()) {
+            Text(
+                text = estimatedSize,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) primaryColor.copy(alpha = 0.85f) else TextSecondary.copy(alpha = 0.72f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun YoutubeSearchResultsCard(
+    query: String,
+    results: List<YoutubeSearchResult>,
+    primaryColor: Color,
+    secondaryColor: Color,
+    onSelectResult: (YoutubeSearchResult) -> Unit,
+    onClear: () -> Unit
+) {
+    GlassCard(
+        glowColor = primaryColor,
+        secondaryGlowColor = secondaryColor,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "RESULTADOS EN YOUTUBE",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = primaryColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "«${query.trim()}» • ${results.size} videos",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Cerrar resultados",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            results.forEach { result ->
+                val itemShape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .background(DeepSpaceBackground.copy(alpha = 0.72f))
+                        .border(1.dp, primaryColor.copy(alpha = 0.25f), itemShape)
+                        .clickable { onSelectResult(result) }
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(88.dp)
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(SurfaceDark),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            tint = primaryColor.copy(alpha = 0.6f),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (!result.thumbnailUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = result.thumbnailUrl,
+                                contentDescription = result.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        val dur = result.formattedDuration()
+                        if (dur.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(DeepSpaceBackground.copy(alpha = 0.85f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = dur,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = result.title,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!result.channel.isNullOrBlank()) {
+                            Text(
+                                text = result.channel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "Analizar video",
+                        tint = primaryColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchQueueCard(
+    urls: List<String>,
+    selectedMode: DownloadMode,
+    selectedQuality: VideoQuality,
+    primaryColor: Color,
+    secondaryColor: Color,
+    onModeSelected: (DownloadMode) -> Unit,
+    onQualitySelected: (VideoQuality) -> Unit,
+    onEnqueueClick: () -> Unit
+) {
+    GlassCard(
+        glowColor = NeonSuccess,
+        secondaryGlowColor = primaryColor,
+        contentPadding = PaddingValues(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = null,
+                tint = NeonSuccess,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "MODO LOTE (${urls.size} ENLACES)",
+                style = MaterialTheme.typography.labelLarge,
+                color = NeonSuccess,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Se encolarán en orden automático usando el formato elegido:",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            urls.take(3).forEachIndexed { idx, link ->
+                Text(
+                    text = "${idx + 1}. $link",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (urls.size > 3) {
+                Text(
+                    text = "+${urls.size - 3} enlace(s) adicional(es)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeonSuccess
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DownloadMode.selectableMediaModes.forEach { mode ->
+                ModeSelectorChip(
+                    mode = mode,
+                    selected = selectedMode == mode,
+                    accentColor = if (mode.isAudio) NeonMagenta else primaryColor,
+                    icon = if (mode == DownloadMode.VIDEO) Icons.Rounded.Movie else Icons.Rounded.AudioFile,
+                    onClick = { onModeSelected(mode) },
+                    modifier = Modifier.width(86.dp)
+                )
+            }
+        }
+
+        if (selectedMode == DownloadMode.VIDEO) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VideoQuality.entries.forEach { quality ->
+                    QualitySelectorChip(
+                        quality = quality,
+                        estimatedSize = null,
+                        selected = selectedQuality == quality,
+                        primaryColor = primaryColor,
+                        onClick = { onQualitySelected(quality) }
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        NeonButton(
+            text = "Iniciar lote (${urls.size})",
+            onClick = onEnqueueClick,
+            leadingIcon = Icons.Rounded.Download,
+            primaryColor = NeonSuccess,
+            secondaryColor = secondaryColor
+        )
+    }
+}
+
+@Composable
+private fun LocalFfmpegToolsCard(
+    engineReady: Boolean,
+    isConverting: Boolean,
+    activeTool: LocalConversionTool?,
+    progress: Float,
+    statusText: String,
+    primaryColor: Color,
+    secondaryColor: Color,
+    onSelectTool: (LocalConversionTool) -> Unit,
+    onCancelConversion: () -> Unit
+) {
+    GlassCard(
+        glowColor = NeonMagenta,
+        secondaryGlowColor = primaryColor,
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoFixHigh,
+                contentDescription = null,
+                tint = NeonMagenta,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ESTUDIO FFMPEG LOCAL",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Convierte o comprime videos de tu galería sin internet",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LocalConversionTool.entries.forEach { tool ->
+                val accent = when (tool) {
+                    LocalConversionTool.EXTRACT_MP3 -> NeonMagenta
+                    LocalConversionTool.VIDEO_TO_GIF -> primaryColor
+                    LocalConversionTool.COMPRESS_WHATSAPP -> NeonSuccess
+                }
+                val icon = when (tool) {
+                    LocalConversionTool.EXTRACT_MP3 -> Icons.Rounded.AudioFile
+                    LocalConversionTool.VIDEO_TO_GIF -> Icons.Rounded.GifBox
+                    LocalConversionTool.COMPRESS_WHATSAPP -> Icons.Rounded.Compress
+                }
+                val shape = RoundedCornerShape(14.dp)
+                val enabled = engineReady && !isConverting
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(shape)
+                        .background(DeepSpaceBackground.copy(alpha = 0.72f))
+                        .border(
+                            1.dp,
+                            accent.copy(alpha = if (activeTool == tool) 0.85f else 0.35f),
+                            shape
+                        )
+                        .clickable(enabled = enabled) { onSelectTool(tool) }
+                        .padding(horizontal = 8.dp, vertical = 11.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.14f))
+                            .border(1.dp, accent.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = tool.title,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Text(
+                        text = tool.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when (tool) {
+                            LocalConversionTool.EXTRACT_MP3 -> "MP3 alta"
+                            LocalConversionTool.VIDEO_TO_GIF -> "12 fps GIF"
+                            LocalConversionTool.COMPRESS_WHATSAPP -> "WhatsApp"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isConverting,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            Column(modifier = Modifier.padding(top = 12.dp)) {
+                NeonProgressBar(
+                    progress = progress,
+                    statusLabel = statusText.ifBlank { "Procesando con FFmpeg..." }
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                NeonButton(
+                    text = "Cancelar conversión",
+                    onClick = onCancelConversion,
+                    isOutlined = true,
+                    leadingIcon = Icons.Rounded.Close,
+                    primaryColor = NeonError,
+                    secondaryColor = secondaryColor
+                )
+            }
+        }
     }
 }
 

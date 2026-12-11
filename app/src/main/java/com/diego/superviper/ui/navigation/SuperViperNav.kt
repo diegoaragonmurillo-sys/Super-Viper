@@ -5,12 +5,17 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +60,7 @@ import com.diego.superviper.WidgetActionEvent
 import com.diego.superviper.domain.model.AppSettings
 import com.diego.superviper.ui.components.AppUpdateDialog
 import com.diego.superviper.ui.components.CyberSpaceBackdrop
+import com.diego.superviper.ui.components.FloatingAudioMiniPlayer
 import com.diego.superviper.ui.download.DownloadScreen
 import com.diego.superviper.ui.download.DownloadViewModel
 import com.diego.superviper.ui.history.HistoryScreen
@@ -123,6 +129,7 @@ fun SuperViperNav(
     val downloadUiState by downloadViewModel.uiState.collectAsStateWithLifecycle()
     val historyUiState by historyViewModel.uiState.collectAsStateWithLifecycle()
     val settingsUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val audioPlayerState by app.mediaPlayerController.state.collectAsStateWithLifecycle()
 
     val navigateToTab: (SuperViperDestination) -> Unit = { destination ->
         navController.navigate(destination.route) {
@@ -183,17 +190,41 @@ fun SuperViperNav(
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
-                FloatingCyberNavBar(
-                    currentRoute = currentRoute,
-                    historyCount = historyUiState.items.size,
-                    hasAppUpdate = settingsUiState.availableAppUpdate != null,
-                    onNavigate = navigateToTab
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    FloatingAudioMiniPlayer(
+                        state = audioPlayerState,
+                        onTogglePlayPause = app.mediaPlayerController::togglePlayPause,
+                        onSeekTo = app.mediaPlayerController::seekTo,
+                        onClose = app.mediaPlayerController::stop
+                    )
+                    FloatingCyberNavBar(
+                        currentRoute = currentRoute,
+                        historyCount = historyUiState.items.size,
+                        hasAppUpdate = settingsUiState.availableAppUpdate != null,
+                        onNavigate = navigateToTab
+                    )
+                }
             }
         ) { innerPadding ->
             NavHost(
                 navController = navController,
                 startDestination = SuperViperDestination.Download.route,
+                enterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = tween(220)) { it / 16 }
+                },
+                exitTransition = {
+                    fadeOut(animationSpec = tween(170)) +
+                        slideOutHorizontally(animationSpec = tween(170)) { -it / 16 }
+                },
+                popEnterTransition = {
+                    fadeIn(animationSpec = tween(220)) +
+                        slideInHorizontally(animationSpec = tween(220)) { -it / 16 }
+                },
+                popExitTransition = {
+                    fadeOut(animationSpec = tween(170)) +
+                        slideOutHorizontally(animationSpec = tween(170)) { it / 16 }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -211,6 +242,12 @@ fun SuperViperNav(
                         onPasteAndAnalyze = downloadViewModel::pasteAndAnalyze,
                         onClear = downloadViewModel::onClear,
                         onAnalyzeClick = { downloadViewModel.analyzeUrl() },
+                        onEnqueueBatch = downloadViewModel::enqueueBatchDownloads,
+                        onSelectSearchResult = downloadViewModel::onSelectSearchResult,
+                        onClearSearchResults = downloadViewModel::clearSearchResults,
+                        onStartLocalConversion = downloadViewModel::convertLocalVideo,
+                        onCancelLocalConversion = downloadViewModel::cancelLocalConversion,
+                        onPlayAudio = app.mediaPlayerController::playAudio,
                         onLoadFullPlaylist = downloadViewModel::loadFullPlaylist,
                         onModeSelected = downloadViewModel::onModeSelected,
                         onQualitySelected = downloadViewModel::onQualitySelected,
@@ -224,6 +261,7 @@ fun SuperViperNav(
                         onDownloadSingleAsset = downloadViewModel::downloadSingleAsset,
                         onRemoveQueuedItem = downloadViewModel::removeQueuedItem,
                         onCancelDownloadClick = downloadViewModel::cancelDownload,
+                        onAuthSessionSaved = downloadViewModel::onAuthSessionSaved,
                         onDismissMessages = downloadViewModel::dismissMessages,
                         onOpenHistoryTab = { navigateToTab(SuperViperDestination.History) }
                     )
@@ -241,7 +279,8 @@ fun SuperViperNav(
                         onReanalyzeUrl = { url ->
                             navigateToTab(SuperViperDestination.Download)
                             downloadViewModel.pasteAndAnalyze(url)
-                        }
+                        },
+                        onPlayAudio = app.mediaPlayerController::playAudio
                     )
                 }
                 composable(SuperViperDestination.Settings.route) {
@@ -254,9 +293,13 @@ fun SuperViperNav(
                         onChangeBackgroundDim = settingsViewModel::setBackgroundDimAlpha,
                         onSelectDefaultMode = settingsViewModel::setDefaultMode,
                         onSelectDefaultQuality = settingsViewModel::setDefaultQuality,
+                        onSelectAudioBitrate = settingsViewModel::setAudioBitrate,
                         onToggleWifiOnly = settingsViewModel::setWifiOnly,
                         onToggleEmbedAudioMetadata = settingsViewModel::setEmbedAudioMetadata,
                         onToggleEmbedSubtitles = settingsViewModel::setEmbedSubtitles,
+                        onToggleOrganizeByPlatform = settingsViewModel::setOrganizeByPlatform,
+                        onToggleShareSheetAutoDownload = settingsViewModel::setShareSheetAutoDownload,
+                        onToggleSponsorBlock = settingsViewModel::setSponsorBlockEnabled,
                         onSavePlatformCookies = settingsViewModel::saveCookiesForPlatform,
                         onClearAllCookies = settingsViewModel::clearAllCookies,
                         onSelectYtDlpChannel = settingsViewModel::setYtDlpChannel,
@@ -374,7 +417,7 @@ private fun FloatingDockItem(
             .background(pillBg)
             .border(1.dp, pillBorder, itemShape)
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .padding(vertical = 10.dp, horizontal = 5.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -382,15 +425,17 @@ private fun FloatingDockItem(
             imageVector = destination.icon,
             contentDescription = destination.label,
             tint = contentColor,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(5.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = destination.label,
             style = MaterialTheme.typography.labelMedium,
             color = if (selected) TextPrimary else TextSecondary,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
         if (badgeCount > 0) {
             Spacer(modifier = Modifier.width(4.dp))
@@ -398,13 +443,15 @@ private fun FloatingDockItem(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (selected) primaryColor else secondaryColor.copy(alpha = 0.85f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) bgColor else TextPrimary
+                    color = if (selected) bgColor else TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         } else if (showHighlightDot) {

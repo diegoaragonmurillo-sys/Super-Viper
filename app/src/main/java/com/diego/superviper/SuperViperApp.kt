@@ -9,7 +9,9 @@ import coil.memory.MemoryCache
 import com.diego.superviper.data.downloader.DownloadCoordinator
 import com.diego.superviper.data.downloader.MediaDownloaderRepository
 import com.diego.superviper.data.history.DownloadHistoryRepository
+import com.diego.superviper.data.player.InAppMediaPlayerController
 import com.diego.superviper.data.settings.AppSettingsRepository
+import com.diego.superviper.data.tools.LocalMediaConverter
 import com.diego.superviper.data.updater.AppUpdateRepository
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -69,6 +71,18 @@ class SuperViperApp : Application(), ImageLoaderFactory {
             historyRepository = historyRepository,
             settingsRepository = settingsRepository
         )
+    }
+
+    val localMediaConverter: LocalMediaConverter by lazy {
+        LocalMediaConverter(
+            appContext = this,
+            downloaderRepository = downloaderRepository,
+            historyRepository = historyRepository
+        )
+    }
+
+    val mediaPlayerController: InAppMediaPlayerController by lazy {
+        InAppMediaPlayerController(this)
     }
 
     override fun onCreate() {

@@ -8,17 +8,22 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +47,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,18 +61,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.diego.superviper.data.settings.CookiePlatform
 import com.diego.superviper.domain.model.AppSettings
+import com.diego.superviper.ui.components.CyberAnalyzingCard
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
 import com.diego.superviper.ui.components.openDownloadedFile
@@ -77,10 +89,13 @@ import com.diego.superviper.ui.download.EngineBannerCard
 import com.diego.superviper.ui.download.MediaPreviewCard
 import com.diego.superviper.ui.download.StatusFeedbackCard
 import com.diego.superviper.ui.download.SuccessDownloadCard
+import com.diego.superviper.ui.settings.CookieWebViewDialog
 import com.diego.superviper.ui.theme.NeonError
+import com.diego.superviper.ui.theme.NeonSuccess
 import com.diego.superviper.ui.theme.SuperViperTheme
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
+import kotlinx.coroutines.launch
 
 /**
  * Activity transparente tipo Bottom Sheet estilo Snaptube.
@@ -123,6 +138,7 @@ class ShareSheetActivity : ComponentActivity() {
                 ShareOverlaySheet(
                     uiState = uiState,
                     engineState = engineState,
+                    autoDownloadEnabled = settings.shareSheetAutoDownload,
                     onRetryEngineInit = { app.initializeEngine() },
                     onModeSelected = downloadViewModel::onModeSelected,
                     onQualitySelected = downloadViewModel::onQualitySelected,
@@ -138,6 +154,7 @@ class ShareSheetActivity : ComponentActivity() {
                     onRemoveQueuedItem = downloadViewModel::removeQueuedItem,
                     onCancelDownloadClick = downloadViewModel::cancelDownload,
                     onRetryAnalyze = { downloadViewModel.analyzeUrl() },
+                    onAuthSessionSaved = downloadViewModel::onAuthSessionSaved,
                     onDismissMessages = downloadViewModel::dismissMessages,
                     onOpenMainApp = {
                         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -179,6 +196,7 @@ class ShareSheetActivity : ComponentActivity() {
 private fun ShareOverlaySheet(
     uiState: com.diego.superviper.ui.download.DownloadUiState,
     engineState: EngineInitState,
+    autoDownloadEnabled: Boolean,
     onRetryEngineInit: () -> Unit,
     onModeSelected: (com.diego.superviper.domain.model.DownloadMode) -> Unit,
     onQualitySelected: (com.diego.superviper.domain.model.VideoQuality) -> Unit,
@@ -194,15 +212,37 @@ private fun ShareOverlaySheet(
     onRemoveQueuedItem: (String) -> Unit,
     onCancelDownloadClick: () -> Unit,
     onRetryAnalyze: () -> Unit,
+    onAuthSessionSaved: (CookiePlatform) -> Unit,
     onDismissMessages: () -> Unit,
     onOpenMainApp: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
     var sheetVisible by remember { mutableStateOf(false) }
     var pendingStorageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var autoDownloadedUrl by remember { mutableStateOf<String?>(null) }
+    var loginPlatformDialog by remember { mutableStateOf<CookiePlatform?>(null) }
+    val dragOffsetY = remember { Animatable(0f) }
+    val dismissThresholdPx = with(density) { 110.dp.toPx() }
+
+    BackHandler(enabled = loginPlatformDialog == null) {
+        onClose()
+    }
+
+    loginPlatformDialog?.let { platform ->
+        CookieWebViewDialog(
+            platform = platform,
+            onSaveSession = {
+                loginPlatformDialog = null
+                onAuthSessionSaved(platform)
+            },
+            onDismiss = { loginPlatformDialog = null }
+        )
+    }
 
     LaunchedEffect(Unit) {
         sheetVisible = true
@@ -249,6 +289,14 @@ private fun ShareOverlaySheet(
         }
     }
 
+    LaunchedEffect(autoDownloadEnabled, uiState.mediaInfo?.sourceUrl) {
+        val info = uiState.mediaInfo ?: return@LaunchedEffect
+        if (autoDownloadEnabled && !uiState.isDownloading && autoDownloadedUrl != info.sourceUrl) {
+            autoDownloadedUrl = info.sourceUrl
+            runDownloadWithPermissions(onDownloadClick)
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -271,6 +319,9 @@ private fun ShareOverlaySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = sheetMaxHeight)
+                    .graphicsLayer {
+                        translationY = dragOffsetY.value.coerceAtLeast(0f)
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -295,56 +346,136 @@ private fun ShareOverlaySheet(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Box(
+                    // Cabecera + pestaña superior arrastrable hacia abajo para cerrar/minimizar la hoja
+                    Column(
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(42.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(primaryColor.copy(alpha = 0.55f))
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxWidth()
+                            .pointerInput(dismissThresholdPx) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        coroutineScope.launch {
+                                            if (dragOffsetY.value >= dismissThresholdPx) {
+                                                onClose()
+                                            } else {
+                                                dragOffsetY.animateTo(
+                                                    targetValue = 0f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        coroutineScope.launch {
+                                            dragOffsetY.animateTo(0f)
+                                        }
+                                    },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        coroutineScope.launch {
+                                            val next = (dragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                            dragOffsetY.snapTo(next)
+                                        }
+                                    }
+                                )
+                            }
+                            .padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "SUPER VIPER",
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = primaryColor
-                            )
-                            Text(
-                                text = "Descarga rápida",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onClose
+                                )
+                                .padding(vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(primaryColor.copy(alpha = 0.65f))
                             )
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onOpenMainApp) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    contentDescription = "Abrir aplicación completa",
-                                    tint = primaryColor
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "SUPER VIPER",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = primaryColor
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Descarga rápida",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (autoDownloadEnabled) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(NeonSuccess.copy(alpha = 0.16f))
+                                                .border(
+                                                    1.dp,
+                                                    NeonSuccess.copy(alpha = 0.5f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = "1-TOQUE",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NeonSuccess,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            IconButton(onClick = onClose) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Cerrar hoja de descarga",
-                                    tint = TextSecondary
-                                )
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = onOpenMainApp) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Abrir aplicación completa",
+                                        tint = primaryColor
+                                    )
+                                }
+                                IconButton(onClick = onClose) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Cerrar hoja de descarga",
+                                        tint = TextSecondary
+                                    )
+                                }
                             }
                         }
                     }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
 
                     if (engineState !is EngineInitState.Ready) {
                         EngineBannerCard(
@@ -367,40 +498,7 @@ private fun ShareOverlaySheet(
                     }
 
                     if (uiState.isAnalyzing) {
-                        GlassCard(
-                            glowColor = primaryColor,
-                            secondaryGlowColor = secondaryColor,
-                            contentPadding = PaddingValues(16.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = primaryColor,
-                                    strokeWidth = 2.4.dp
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Analizando enlace compartido...",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary
-                                    )
-                                    if (uiState.urlInput.isNotBlank()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = uiState.urlInput,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        CyberAnalyzingCard(url = uiState.urlInput)
                     }
 
                     uiState.errorMessage?.let { message ->
@@ -412,6 +510,15 @@ private fun ShareOverlaySheet(
                                 icon = Icons.Rounded.ErrorOutline,
                                 onDismiss = onDismissMessages
                             )
+                            uiState.authRequiredPlatform?.let { platform ->
+                                NeonButton(
+                                    text = "Iniciar sesión en ${platform.label}",
+                                    onClick = { loginPlatformDialog = platform },
+                                    leadingIcon = Icons.Rounded.Cookie,
+                                    primaryColor = NeonSuccess,
+                                    secondaryColor = primaryColor
+                                )
+                            }
                             if (uiState.mediaInfo == null && engineState is EngineInitState.Ready) {
                                 NeonButton(
                                     text = "Reintentar análisis",
@@ -447,6 +554,7 @@ private fun ShareOverlaySheet(
                             mediaInfo = info,
                             selectedMode = uiState.selectedMode,
                             selectedQuality = uiState.selectedQuality,
+                            audioBitrate = uiState.audioBitrate,
                             selectedAssetIds = uiState.selectedAssetIds,
                             trimEnabled = uiState.trimEnabled,
                             trimStartInput = uiState.trimStartInput,
@@ -468,8 +576,9 @@ private fun ShareOverlaySheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
+            }
             }
         }
     }

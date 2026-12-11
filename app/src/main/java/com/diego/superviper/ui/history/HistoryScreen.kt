@@ -3,6 +3,10 @@ package com.diego.superviper.ui.history
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +36,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -65,8 +70,10 @@ import coil.compose.AsyncImage
 import com.diego.superviper.EngineInitState
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
+import com.diego.superviper.ui.components.AnimatedCounterText
 import com.diego.superviper.ui.components.GlassCard
 import com.diego.superviper.ui.components.NeonButton
+import com.diego.superviper.ui.components.VideoPreviewDialog
 import com.diego.superviper.ui.components.openDownloadedFile
 import com.diego.superviper.ui.components.shareDownloadedFile
 import com.diego.superviper.ui.theme.DeepSpaceBackground
@@ -108,6 +115,7 @@ fun HistoryScreen(
     onRefreshMissing: () -> Unit,
     onClearHistory: () -> Unit,
     onReanalyzeUrl: (String) -> Unit,
+    onPlayAudio: (DownloadItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -116,6 +124,7 @@ fun HistoryScreen(
     var showClearDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf(HistoryFilter.ALL) }
+    var previewVideoItem by remember { mutableStateOf<DownloadItem?>(null) }
 
     LaunchedEffect(Unit) {
         onRefreshMissing()
@@ -127,8 +136,7 @@ fun HistoryScreen(
             val matchesFilter = when (selectedFilter) {
                 HistoryFilter.ALL -> true
                 HistoryFilter.VIDEO -> item.mode == DownloadMode.VIDEO
-                HistoryFilter.AUDIO ->
-                    item.mode == DownloadMode.AUDIO || item.mode == DownloadMode.AUDIO_M4A
+                HistoryFilter.AUDIO -> item.mode.isAudio
                 HistoryFilter.IMAGE -> item.mode == DownloadMode.IMAGE
             }
             val matchesQuery = trimmedQuery.isEmpty() ||
@@ -143,10 +151,10 @@ fun HistoryScreen(
         var audioCount = 0
         var imageCount = 0
         uiState.items.forEach { item ->
-            when (item.mode) {
-                DownloadMode.VIDEO -> videoCount++
-                DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> audioCount++
-                DownloadMode.IMAGE -> imageCount++
+            when {
+                item.mode == DownloadMode.VIDEO -> videoCount++
+                item.mode.isAudio -> audioCount++
+                item.mode == DownloadMode.IMAGE -> imageCount++
             }
         }
         mapOf(
@@ -218,15 +226,20 @@ fun HistoryScreen(
                         style = MaterialTheme.typography.headlineMedium,
                         color = primaryColor
                     )
-                    Text(
-                        text = if (uiState.items.isEmpty()) {
-                            "Tus descargas guardadas en el teléfono"
-                        } else {
-                            "${uiState.items.size} descarga(s) registrada(s)"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
+                    if (uiState.items.isEmpty()) {
+                        Text(
+                            text = "Tus descargas guardadas en el teléfono",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    } else {
+                        AnimatedCounterText(
+                            count = uiState.items.size,
+                            suffix = " descarga(s) registrada(s)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
                 }
 
                 if (uiState.items.isNotEmpty()) {
@@ -329,21 +342,6 @@ fun HistoryScreen(
             }
         }
 
-        item(key = "engine_card", contentType = "engine_card") {
-            EngineMaintenanceCard(
-                ytDlpVersion = uiState.ytDlpVersion,
-                channelLabel = uiState.ytDlpChannel.label,
-                engineReady = engineState is EngineInitState.Ready,
-                isUpdating = uiState.isUpdatingEngine,
-                updateMessage = uiState.engineUpdateMessage,
-                isError = uiState.engineUpdateIsError,
-                primaryColor = primaryColor,
-                secondaryColor = secondaryColor,
-                onUpdateClick = onUpdateYtDlp,
-                onDismissMessage = onDismissUpdateMessage
-            )
-        }
-
         if (uiState.items.isEmpty()) {
             item {
                 GlassCard(
@@ -424,17 +422,36 @@ fun HistoryScreen(
                 HistoryItemCard(
                     item = item,
                     isMissing = isMissing,
-                    onOpenClick = { openDownloadedFile(context, item) },
+                    onPrimaryActionClick = {
+                        when {
+                            item.mode.isAudio -> onPlayAudio(item)
+                            item.mode == DownloadMode.VIDEO -> previewVideoItem = item
+                            else -> openDownloadedFile(context, item)
+                        }
+                    },
                     onShareClick = { shareDownloadedFile(context, item) },
                     onReanalyzeClick = {
                         if (item.sourceUrl.isNotBlank()) {
                             onReanalyzeUrl(item.sourceUrl)
                         }
                     },
-                    onRemoveClick = { onRemoveItem(item.id) }
+                    onRemoveClick = { onRemoveItem(item.id) },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
+    }
+
+    previewVideoItem?.let { videoItem ->
+        VideoPreviewDialog(
+            item = videoItem,
+            onShare = { shareDownloadedFile(context, videoItem) },
+            onOpenExternal = {
+                previewVideoItem = null
+                openDownloadedFile(context, videoItem)
+            },
+            onDismiss = { previewVideoItem = null }
+        )
     }
 }
 
@@ -489,7 +506,7 @@ private fun StorageSummaryCard(
 ) {
     val totalBytes = items.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
     val videoCount = items.count { it.mode == DownloadMode.VIDEO }
-    val audioCount = items.count { it.mode == DownloadMode.AUDIO || it.mode == DownloadMode.AUDIO_M4A }
+    val audioCount = items.count { it.mode.isAudio }
     val imageCount = items.count { it.mode == DownloadMode.IMAGE }
     val totalSizeText = formatTotalStorage(totalBytes)
 
@@ -575,112 +592,37 @@ private fun HistoryFilterChip(
 }
 
 @Composable
-private fun EngineMaintenanceCard(
-    ytDlpVersion: String?,
-    channelLabel: String,
-    engineReady: Boolean,
-    isUpdating: Boolean,
-    updateMessage: String?,
-    isError: Boolean,
-    primaryColor: Color,
-    secondaryColor: Color,
-    onUpdateClick: () -> Unit,
-    onDismissMessage: () -> Unit
-) {
-    GlassCard(
-        glowColor = primaryColor,
-        secondaryGlowColor = secondaryColor,
-        contentPadding = PaddingValues(16.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "MOTOR YT-DLP ($channelLabel)",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = TextPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = when {
-                        !engineReady -> "Inicializando binarios..."
-                        !ytDlpVersion.isNullOrBlank() -> "Versión instalada: $ytDlpVersion"
-                        else -> "Motor listo para descargas"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        NeonButton(
-            text = if (isUpdating) "Actualizando yt-dlp..." else "Actualizar yt-dlp",
-            onClick = onUpdateClick,
-            isOutlined = true,
-            isLoading = isUpdating,
-            enabled = engineReady,
-            leadingIcon = Icons.Rounded.SystemUpdateAlt,
-            primaryColor = primaryColor,
-            secondaryColor = secondaryColor
-        )
-
-        AnimatedVisibility(visible = updateMessage != null) {
-            updateMessage?.let { message ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (isError) NeonError else NeonSuccess,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onDismissMessage,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Cerrar aviso",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun HistoryItemCard(
     item: DownloadItem,
     isMissing: Boolean,
-    onOpenClick: () -> Unit,
+    onPrimaryActionClick: () -> Unit,
     onShareClick: () -> Unit,
     onReanalyzeClick: () -> Unit,
-    onRemoveClick: () -> Unit
+    onRemoveClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val badgeColor = when (item.mode) {
-        DownloadMode.VIDEO -> NeonCyan
-        DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> NeonMagenta
-        DownloadMode.IMAGE -> NeonSuccess
+    val badgeColor = when {
+        item.mode == DownloadMode.VIDEO -> NeonCyan
+        item.mode.isAudio -> NeonMagenta
+        else -> NeonSuccess
     }
-    val typeIcon = when (item.mode) {
-        DownloadMode.VIDEO -> Icons.Rounded.Movie
-        DownloadMode.AUDIO, DownloadMode.AUDIO_M4A -> Icons.Rounded.AudioFile
-        DownloadMode.IMAGE -> Icons.Rounded.Image
+    val typeIcon = when {
+        item.mode == DownloadMode.VIDEO -> Icons.Rounded.Movie
+        item.mode.isAudio -> Icons.Rounded.AudioFile
+        else -> Icons.Rounded.Image
+    }
+    val primaryActionText = when {
+        item.mode.isAudio -> "Escuchar"
+        item.mode == DownloadMode.VIDEO -> "Reproducir"
+        else -> "Abrir"
+    }
+    val primaryActionIcon = when {
+        item.mode.isAudio || item.mode == DownloadMode.VIDEO -> Icons.Rounded.PlayArrow
+        else -> Icons.AutoMirrored.Rounded.OpenInNew
     }
 
     GlassCard(
+        modifier = modifier,
         glowColor = if (isMissing) NeonError else badgeColor,
         secondaryGlowColor = ElectricViolet,
         contentPadding = PaddingValues(14.dp)
@@ -782,11 +724,11 @@ private fun HistoryItemCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             NeonButton(
-                text = "Abrir",
-                onClick = onOpenClick,
+                text = primaryActionText,
+                onClick = onPrimaryActionClick,
                 enabled = !isMissing,
                 isOutlined = true,
-                leadingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                leadingIcon = primaryActionIcon,
                 primaryColor = badgeColor,
                 modifier = Modifier.weight(1f)
             )
