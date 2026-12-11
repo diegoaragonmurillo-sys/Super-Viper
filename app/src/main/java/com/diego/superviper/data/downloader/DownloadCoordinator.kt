@@ -182,6 +182,35 @@ class DownloadCoordinator(
     }
 
     /**
+     * Encola múltiples URLs pegadas en lote (1 por línea) para descargarlas en orden FIFO.
+     */
+    fun enqueueBatchUrls(
+        urls: List<String>,
+        mode: DownloadMode,
+        quality: VideoQuality
+    ) {
+        val cleanUrls = urls.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanUrls.isEmpty()) return
+        val targets = cleanUrls.mapIndexed { idx, url ->
+            val platform = MediaDownloaderRepository.resolvePlatformFolder(url)
+            val looksLikeImg = url.substringBefore('?').lowercase().let { lower ->
+                lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+                    lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".gif")
+            }
+            MediaAsset(
+                id = "batch_${System.currentTimeMillis()}_$idx",
+                index = idx,
+                type = if (looksLikeImg) MediaAssetType.IMAGE else MediaAssetType.VIDEO,
+                title = "$platform #${idx + 1}",
+                sourceUrl = url,
+                directMediaUrl = if (looksLikeImg) url else null,
+                thumbnailUrl = if (looksLikeImg) url else null
+            )
+        }
+        enqueueDownloads(targets = targets, mode = mode, quality = quality)
+    }
+
+    /**
      * Alias compatible para iniciar una descarga directa.
      */
     fun startDownload(
@@ -281,7 +310,10 @@ class DownloadCoordinator(
                         trimStartSeconds = nextTask.trimStartSeconds,
                         trimEndSeconds = nextTask.trimEndSeconds,
                         embedAudioMetadata = settings.embedAudioMetadata,
-                        embedSubtitles = settings.embedSubtitles
+                        embedSubtitles = settings.embedSubtitles,
+                        audioBitrate = settings.audioBitrate,
+                        organizeByPlatform = settings.organizeByPlatform,
+                        sponsorBlockEnabled = settings.sponsorBlockEnabled
                     ) { itemProgress, eta, statusText ->
                         val totalNowSnapshot: Int
                         val queuedNow: List<QueuedDownloadSummary>

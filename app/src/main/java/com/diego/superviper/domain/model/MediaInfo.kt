@@ -1,7 +1,10 @@
 package com.diego.superviper.domain.model
 
+import java.util.Locale
+
 /**
- * Metadatos extraídos de un enlace analizado (video, imagen o carrusel).
+ * Metadatos extraídos de un enlace analizado (video, imagen o carrusel),
+ * incluyendo pesos aproximados por resolución y pista de audio.
  */
 data class MediaInfo(
     val sourceUrl: String,
@@ -11,7 +14,9 @@ data class MediaInfo(
     val uploader: String?,
     val siteName: String?,
     val assets: List<MediaAsset> = emptyList(),
-    val hasPlaylistParam: Boolean = false
+    val hasPlaylistParam: Boolean = false,
+    val estimatedSizesByQuality: Map<VideoQuality, Long> = emptyMap(),
+    val estimatedAudioSizeBytes: Long? = null
 ) {
     val isCarousel: Boolean
         get() = assets.size > 1
@@ -51,5 +56,48 @@ data class MediaInfo(
             quality.maxHeight == null || quality.maxHeight <= maxDetectedHeight
         }
         return if (filtered.size > 1) filtered else VideoQuality.entries
+    }
+
+    /**
+     * Devuelve el peso estimado legible para una calidad de video (ej. `~42 MB`).
+     */
+    fun formattedEstimatedSize(quality: VideoQuality): String? {
+        val bytes = estimatedSizesByQuality[quality] ?: return null
+        return formatApproximateSize(bytes)
+    }
+
+    /**
+     * Devuelve el peso estimado legible para un modo de audio según el bitrate o formato.
+     */
+    fun formattedEstimatedAudioSize(mode: DownloadMode, audioBitrate: AudioBitrate = AudioBitrate.KBPS_320): String? {
+        if (!mode.isAudio) return null
+        val estimatedBytes = when {
+            durationSeconds > 0 && mode == DownloadMode.AUDIO_WAV -> {
+                // PCM 16-bit estéreo 44.1 kHz ≈ 176.4 KB/s
+                durationSeconds.toLong() * 176_400L
+            }
+            durationSeconds > 0 && mode == DownloadMode.AUDIO_FLAC -> {
+                // FLAC promedio ≈ 105 KB/s
+                durationSeconds.toLong() * 105_000L
+            }
+            durationSeconds > 0 -> {
+                (durationSeconds.toLong() * audioBitrate.kbps * 1000L) / 8L
+            }
+            else -> estimatedAudioSizeBytes
+        } ?: return null
+        return formatApproximateSize(estimatedBytes)
+    }
+
+    companion object {
+        fun formatApproximateSize(bytes: Long): String? {
+            if (bytes <= 0L) return null
+            val mb = bytes / (1024.0 * 1024.0)
+            return when {
+                mb >= 1024.0 -> String.format(Locale.US, "~%.1f GB", mb / 1024.0)
+                mb >= 10.0 -> String.format(Locale.US, "~%.0f MB", mb)
+                mb >= 1.0 -> String.format(Locale.US, "~%.1f MB", mb)
+                else -> String.format(Locale.US, "~%.0f KB", (bytes / 1024.0).coerceAtLeast(1.0))
+            }
+        }
     }
 }

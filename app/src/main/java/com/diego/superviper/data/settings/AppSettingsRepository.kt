@@ -16,6 +16,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.diego.superviper.domain.model.AppBackgroundPreset
 import com.diego.superviper.domain.model.AppSettings
+import com.diego.superviper.domain.model.AudioBitrate
 import com.diego.superviper.domain.model.DownloadMode
 import com.diego.superviper.domain.model.VideoQuality
 import com.diego.superviper.domain.model.YtDlpChannel
@@ -55,12 +56,20 @@ class AppSettingsRepository(
         val preset = runCatching { AppBackgroundPreset.valueOf(presetName) }
             .getOrDefault(AppBackgroundPreset.CYBER_SPACE)
 
+        val bitrateName = prefs[KEY_AUDIO_BITRATE] ?: AudioBitrate.KBPS_320.name
+        val bitrate = runCatching { AudioBitrate.valueOf(bitrateName) }
+            .getOrDefault(AudioBitrate.KBPS_320)
+
         AppSettings(
             defaultMode = mode,
             defaultQuality = quality,
+            audioBitrate = bitrate,
             wifiOnly = prefs[KEY_WIFI_ONLY] ?: false,
             embedAudioMetadata = prefs[KEY_EMBED_AUDIO_META] ?: true,
             embedSubtitles = prefs[KEY_EMBED_SUBTITLES] ?: false,
+            organizeByPlatform = prefs[KEY_ORGANIZE_BY_PLATFORM] ?: false,
+            shareSheetAutoDownload = prefs[KEY_SHARE_AUTO_DOWNLOAD] ?: false,
+            sponsorBlockEnabled = prefs[KEY_SPONSOR_BLOCK] ?: false,
             ytDlpChannel = channel,
             backgroundPreset = preset,
             customBackgroundPath = prefs[KEY_CUSTOM_BG_PATH]?.takeIf { it.isNotBlank() },
@@ -78,6 +87,10 @@ class AppSettingsRepository(
         appContext.settingsDataStore.edit { it[KEY_DEFAULT_QUALITY] = quality.name }
     }
 
+    suspend fun setAudioBitrate(bitrate: AudioBitrate) {
+        appContext.settingsDataStore.edit { it[KEY_AUDIO_BITRATE] = bitrate.name }
+    }
+
     suspend fun setWifiOnly(enabled: Boolean) {
         appContext.settingsDataStore.edit { it[KEY_WIFI_ONLY] = enabled }
     }
@@ -88,6 +101,18 @@ class AppSettingsRepository(
 
     suspend fun setEmbedSubtitles(enabled: Boolean) {
         appContext.settingsDataStore.edit { it[KEY_EMBED_SUBTITLES] = enabled }
+    }
+
+    suspend fun setOrganizeByPlatform(enabled: Boolean) {
+        appContext.settingsDataStore.edit { it[KEY_ORGANIZE_BY_PLATFORM] = enabled }
+    }
+
+    suspend fun setShareSheetAutoDownload(enabled: Boolean) {
+        appContext.settingsDataStore.edit { it[KEY_SHARE_AUTO_DOWNLOAD] = enabled }
+    }
+
+    suspend fun setSponsorBlockEnabled(enabled: Boolean) {
+        appContext.settingsDataStore.edit { it[KEY_SPONSOR_BLOCK] = enabled }
     }
 
     suspend fun setYtDlpChannel(channel: YtDlpChannel) {
@@ -208,9 +233,13 @@ class AppSettingsRepository(
         private const val CUSTOM_BG_JPEG_QUALITY = 86
         private val KEY_DEFAULT_MODE = stringPreferencesKey("default_mode")
         private val KEY_DEFAULT_QUALITY = stringPreferencesKey("default_quality")
+        private val KEY_AUDIO_BITRATE = stringPreferencesKey("audio_bitrate")
         private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only")
         private val KEY_EMBED_AUDIO_META = booleanPreferencesKey("embed_audio_metadata")
         private val KEY_EMBED_SUBTITLES = booleanPreferencesKey("embed_subtitles")
+        private val KEY_ORGANIZE_BY_PLATFORM = booleanPreferencesKey("organize_by_platform")
+        private val KEY_SHARE_AUTO_DOWNLOAD = booleanPreferencesKey("share_sheet_auto_download")
+        private val KEY_SPONSOR_BLOCK = booleanPreferencesKey("sponsor_block_enabled")
         private val KEY_YTDLP_CHANNEL = stringPreferencesKey("ytdlp_channel")
         private val KEY_BG_PRESET = stringPreferencesKey("background_preset")
         private val KEY_CUSTOM_BG_PATH = stringPreferencesKey("custom_background_path")

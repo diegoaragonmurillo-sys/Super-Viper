@@ -27,10 +27,35 @@ enum class DownloadMode(
         extension = "m4a",
         mimeType = "audio/mp4"
     ),
+    AUDIO_FLAC(
+        label = "Audio FLAC",
+        shortLabel = "FLAC",
+        extension = "flac",
+        mimeType = "audio/flac"
+    ),
+    AUDIO_WAV(
+        label = "Audio WAV",
+        shortLabel = "WAV",
+        extension = "wav",
+        mimeType = "audio/wav"
+    ),
     IMAGE(
         label = "Imagen",
         shortLabel = "IMG",
         extension = "jpg",
         mimeType = "image/jpeg"
-    )
+    );
+
+    val isAudio: Boolean
+        get() = this == AUDIO || this == AUDIO_M4A || this == AUDIO_FLAC || this == AUDIO_WAV
+
+    companion object {
+        val selectableMediaModes: List<DownloadMode> = listOf(
+            VIDEO,
+            AUDIO,
+            AUDIO_M4A,
+            AUDIO_FLAC,
+            AUDIO_WAV
+        )
+    }
 }

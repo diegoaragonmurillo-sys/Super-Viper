@@ -14,29 +14,48 @@ enum class CookiePlatform(
 ) {
     INSTAGRAM(
         label = "Instagram",
-        loginUrl = "https://www.instagram.com/accounts/login/",
+        loginUrl = "https://www.instagram.com/accounts/login/?next=%2F",
         domains = listOf(".instagram.com")
     ),
     YOUTUBE(
         label = "YouTube",
-        loginUrl = "https://accounts.google.com/ServiceLogin?service=youtube",
+        loginUrl = "https://m.youtube.com/signin",
         domains = listOf(".youtube.com", ".google.com")
     ),
     FACEBOOK(
         label = "Facebook",
-        loginUrl = "https://m.facebook.com/login/",
-        domains = listOf(".facebook.com")
+        loginUrl = "https://m.facebook.com/login.php",
+        domains = listOf(".facebook.com", ".m.facebook.com")
     ),
     TIKTOK(
         label = "TikTok",
-        loginUrl = "https://www.tiktok.com/login",
+        loginUrl = "https://www.tiktok.com/login/phone-or-email/email",
         domains = listOf(".tiktok.com")
     ),
     X(
         label = "X / Twitter",
         loginUrl = "https://x.com/i/flow/login",
         domains = listOf(".x.com", ".twitter.com")
-    )
+    );
+
+    companion object {
+        /**
+         * Detecta a qué plataforma de cookies pertenece un enlace dado.
+         */
+        fun fromUrl(url: String): CookiePlatform? {
+            val host = runCatching { java.net.URI(url.trim()).host?.lowercase().orEmpty() }
+                .getOrDefault("")
+            fun matches(domain: String): Boolean = host == domain || host.endsWith(".$domain")
+            return when {
+                matches("instagram.com") || matches("instagr.am") -> INSTAGRAM
+                matches("youtube.com") || matches("youtu.be") -> YOUTUBE
+                matches("facebook.com") || matches("fb.watch") || matches("fb.com") -> FACEBOOK
+                matches("tiktok.com") -> TIKTOK
+                matches("x.com") || matches("twitter.com") || matches("t.co") -> X
+                else -> null
+            }
+        }
+    }
 }
 
 /**

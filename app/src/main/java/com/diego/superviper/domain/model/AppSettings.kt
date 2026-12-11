@@ -9,6 +9,15 @@ enum class YtDlpChannel(val label: String) {
 }
 
 /**
+ * Bitrate objetivo para conversiones de audio comprimido (MP3 / M4A).
+ */
+enum class AudioBitrate(val kbps: Int, val label: String) {
+    KBPS_128(128, "128 kbps"),
+    KBPS_192(192, "192 kbps"),
+    KBPS_320(320, "320 kbps")
+}
+
+/**
  * Paletas oscuras futuristas disponibles para personalizar toda la aplicación.
  */
 enum class AppBackgroundPreset(
@@ -75,9 +84,13 @@ enum class AppBackgroundPreset(
 data class AppSettings(
     val defaultMode: DownloadMode = DownloadMode.VIDEO,
     val defaultQuality: VideoQuality = VideoQuality.MAX,
+    val audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
     val wifiOnly: Boolean = false,
     val embedAudioMetadata: Boolean = true,
     val embedSubtitles: Boolean = false,
+    val organizeByPlatform: Boolean = false,
+    val shareSheetAutoDownload: Boolean = false,
+    val sponsorBlockEnabled: Boolean = false,
     val ytDlpChannel: YtDlpChannel = YtDlpChannel.STABLE,
     val backgroundPreset: AppBackgroundPreset = AppBackgroundPreset.CYBER_SPACE,
     val customBackgroundPath: String? = null,
