@@ -136,4 +136,15 @@ class MediaHelpersTest {
             result?.second
         )
     }
+
+    @Test
+    fun `splitArtistAndTitle separa artista y cancion correctamente`() {
+        val (artist, title) = AudioMetadataProcessor.splitArtistAndTitle("Eminem - Not Afraid")
+        assertEquals("Eminem", artist)
+        assertEquals("Not Afraid", title)
+
+        val (noArtist, plainTitle) = AudioMetadataProcessor.splitArtistAndTitle("Podcast episodio 42")
+        assertNull(noArtist)
+        assertEquals("Podcast episodio 42", plainTitle)
+    }
 }

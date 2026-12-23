@@ -12,7 +12,9 @@ import com.diego.superviper.data.history.DownloadHistoryRepository
 import com.diego.superviper.data.player.InAppMediaPlayerController
 import com.diego.superviper.data.settings.AppSettingsRepository
 import com.diego.superviper.data.tools.LocalMediaConverter
+import com.diego.superviper.data.tools.WhatsAppStatusRepository
 import com.diego.superviper.data.updater.AppUpdateRepository
+import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.CancellationException
@@ -85,6 +87,14 @@ class SuperViperApp : Application(), ImageLoaderFactory {
         InAppMediaPlayerController(this)
     }
 
+    val whatsAppStatusRepository: WhatsAppStatusRepository by lazy {
+        WhatsAppStatusRepository(
+            appContext = this,
+            downloaderRepository = downloaderRepository,
+            historyRepository = historyRepository
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         initializeEngine()
@@ -117,6 +127,11 @@ class SuperViperApp : Application(), ImageLoaderFactory {
             try {
                 YoutubeDL.getInstance().init(this@SuperViperApp)
                 FFmpeg.getInstance().init(this@SuperViperApp)
+                runCatching {
+                    Aria2c.getInstance().init(this@SuperViperApp)
+                }.onFailure { err ->
+                    Log.w(TAG, "aria2c opcional no pudo inicializarse", err)
+                }
 
                 // Si aún no se ha actualizado el binario yt-dlp integrado, intentar actualizarlo al arrancar
                 if (YoutubeDL.getInstance().version(this@SuperViperApp) == null &&

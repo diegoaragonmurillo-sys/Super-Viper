@@ -313,7 +313,8 @@ class DownloadCoordinator(
                         embedSubtitles = settings.embedSubtitles,
                         audioBitrate = settings.audioBitrate,
                         organizeByPlatform = settings.organizeByPlatform,
-                        sponsorBlockEnabled = settings.sponsorBlockEnabled
+                        sponsorBlockEnabled = settings.sponsorBlockEnabled,
+                        turboDownloadEnabled = settings.turboDownloadEnabled
                     ) { itemProgress, eta, statusText ->
                         val totalNowSnapshot: Int
                         val queuedNow: List<QueuedDownloadSummary>

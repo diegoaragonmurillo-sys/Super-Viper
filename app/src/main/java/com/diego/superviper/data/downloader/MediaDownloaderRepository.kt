@@ -1,21 +1,12 @@
 package com.diego.superviper.data.downloader
 
-import android.content.ContentValues
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.util.Log
-import androidx.core.content.FileProvider
 import com.diego.superviper.data.settings.CookieManagerHelper
 import com.diego.superviper.data.settings.CookiePlatform
-import com.diego.superviper.data.tools.Id3v23TagWriter
 import com.diego.superviper.domain.model.AudioBitrate
 import com.diego.superviper.domain.model.DownloadItem
 import com.diego.superviper.domain.model.DownloadMode
@@ -63,6 +54,8 @@ class AuthRequiredException(
 class MediaDownloaderRepository(
     private val appContext: Context
 ) {
+    private val exporter = MediaStoreExporter(appContext)
+    private val audioMetadataProcessor = AudioMetadataProcessor(appContext)
 
     /**
      * Extrae la primera URL http/https dentro de un texto libre o compartido.
@@ -269,6 +262,7 @@ class MediaDownloaderRepository(
         audioBitrate: AudioBitrate = AudioBitrate.KBPS_320,
         organizeByPlatform: Boolean = false,
         sponsorBlockEnabled: Boolean = false,
+        turboDownloadEnabled: Boolean = false,
         onProgress: (progress: Float, etaSeconds: Long, statusText: String) -> Unit
     ): Result<DownloadItem> = withContext(Dispatchers.IO) {
         if (!hasNetworkConnection()) {
@@ -305,6 +299,7 @@ class MediaDownloaderRepository(
                     audioBitrate = audioBitrate,
                     platformSubfolder = platformSubfolder,
                     sponsorBlockEnabled = sponsorBlockEnabled,
+                    turboDownloadEnabled = turboDownloadEnabled,
                     onProgress = onProgress
                 )
             }
@@ -370,9 +365,9 @@ class MediaDownloaderRepository(
         }
 
         onProgress(1f, -1L, "Guardando en Galería...")
-        val safeBaseName = sanitizeFileName(asset.title)
+        val safeBaseName = exporter.sanitizeFileName(asset.title)
         val targetFileName = "$safeBaseName.$ext"
-        val exportedUri = exportImageToPictures(
+        val exportedUri = exporter.exportImageToPictures(
             sourceFile = tempFile,
             targetFileName = targetFileName,
             mimeType = mimeType,
@@ -407,6 +402,7 @@ class MediaDownloaderRepository(
         audioBitrate: AudioBitrate,
         platformSubfolder: String?,
         sponsorBlockEnabled: Boolean,
+        turboDownloadEnabled: Boolean,
         onProgress: (progress: Float, etaSeconds: Long, statusText: String) -> Unit
     ): Result<DownloadItem> {
         val allowPlaylist = asset.playlistIndex != null
@@ -415,6 +411,11 @@ class MediaDownloaderRepository(
         } else {
             asset.sourceUrl
         }
+        val useAria2c = turboDownloadEnabled &&
+            trimStartSeconds == null &&
+            trimEndSeconds == null &&
+            File(appContext.applicationInfo.nativeLibraryDir, "libaria2c.so").exists()
+
         val request = buildBaseRequest(targetDownloadUrl, allowPlaylist = allowPlaylist).apply {
             if (asset.playlistIndex != null) {
                 addOption("--playlist-items", asset.playlistIndex.toString())
@@ -426,6 +427,11 @@ class MediaDownloaderRepository(
             addOption("--fragment-retries", "3")
             addOption("--no-warnings")
             addOption("--no-mtime")
+
+            if (useAria2c) {
+                addOption("--downloader", "libaria2c.so")
+                addOption("--downloader-args", "aria2c:-x 8 -s 8 -k 1M --file-allocation=none")
+            }
 
             if (sponsorBlockEnabled && isYouTubeUrl(asset.sourceUrl)) {
                 addOption("--sponsorblock-remove", "sponsor,intro,outro,selfpromo")
@@ -513,7 +519,7 @@ class MediaDownloaderRepository(
 
         val actualExtension = downloadedFile.extension.lowercase()
             .ifBlank { mode.extension }
-        val safeBaseName = sanitizeFileName(asset.title)
+        val safeBaseName = exporter.sanitizeFileName(asset.title)
 
         // Post-proceso local garantizado para música: portada cuadrada JPEG (ID3v2.3) + letra sincronizada (.lrc) opcional
         var finalAudioOrVideoFile = downloadedFile
@@ -523,7 +529,7 @@ class MediaDownloaderRepository(
             if (isYouTubeUrl(asset.sourceUrl)) {
                 tryDownloadOptionalLyricsToTempDir(asset.sourceUrl, tempDir)
             }
-            val lyricsPair = extractLyricsFromTempDir(tempDir)
+            val lyricsPair = audioMetadataProcessor.extractLyricsFromTempDir(tempDir)
             if (lyricsPair != null && lyricsPair.first.isNotBlank()) {
                 val lrcFile = File(tempDir, "$safeBaseName.lrc")
                 runCatching { lrcFile.writeText(lyricsPair.first, Charsets.UTF_8) }
@@ -533,7 +539,7 @@ class MediaDownloaderRepository(
             }
             if (actualExtension in setOf("mp3", "m4a", "flac")) {
                 val enriched = runCatching {
-                    embedCoverArtAndLyricsWithFfmpeg(
+                    audioMetadataProcessor.embedCoverArtAndLyrics(
                         audioFile = downloadedFile,
                         extension = actualExtension,
                         asset = asset,
@@ -558,7 +564,7 @@ class MediaDownloaderRepository(
         }
 
         val exportedUri = if (mode.isAudio) {
-            exportAudioToMusic(
+            exporter.exportAudioToMusic(
                 sourceFile = finalAudioOrVideoFile,
                 targetFileName = targetFileName,
                 mimeType = targetMimeType,
@@ -566,7 +572,7 @@ class MediaDownloaderRepository(
                 platformSubfolder = platformSubfolder
             )
         } else {
-            exportToDownloads(
+            exporter.exportToDownloads(
                 sourceFile = finalAudioOrVideoFile,
                 targetFileName = targetFileName,
                 mimeType = targetMimeType,
@@ -577,7 +583,7 @@ class MediaDownloaderRepository(
         // Exportar el archivo .lrc sincronizado junto a la canción si el video tenía letra/subtítulos
         extractedLrcFile?.let { lrcFile ->
             runCatching {
-                exportToDownloads(
+                exporter.exportToDownloads(
                     sourceFile = lrcFile,
                     targetFileName = "$safeBaseName.lrc",
                     mimeType = "text/plain",
@@ -1304,201 +1310,6 @@ class MediaDownloaderRepository(
     }
 
     /**
-     * Descarga la portada (JPEG nativo si es YouTube o miniatura de la publicación),
-     * la recorta a un cuadrado 600×600 con Android BitmapFactory (soporta WebP/PNG/JPEG)
-     * y la incrusta en MP3 (ID3v2.3 binario garantizado) o M4A/FLAC (FFmpeg stream-copy).
-     */
-    private fun embedCoverArtAndLyricsWithFfmpeg(
-        audioFile: File,
-        extension: String,
-        asset: MediaAsset,
-        plainLyrics: String?,
-        tempDir: File
-    ): File? {
-        val candidateUrls = buildList {
-            resolveBestCoverArtUrl(asset)?.let { add(it) }
-            asset.thumbnailUrl?.takeIf { it.startsWith("http") && it !in this }?.let { add(it) }
-        }
-        var rawCoverFile: File? = null
-        for (url in candidateUrls) {
-            val downloaded = downloadSmallCoverToFile(url, File(tempDir, "cover_raw.img"))
-            if (downloaded != null && downloaded.exists() && downloaded.length() > 0L) {
-                rawCoverFile = downloaded
-                break
-            }
-        }
-
-        val squareCoverJpg = rawCoverFile?.let { raw ->
-            cropAndSaveSquareJpeg(raw, File(tempDir, "cover_square.jpg"), targetSizePx = 600)
-        }
-
-        if (squareCoverJpg == null && plainLyrics.isNullOrBlank()) {
-            Log.w(TAG, "No se pudo obtener portada ni letra para ${asset.title}")
-            return null
-        }
-
-        val outputFile = File(tempDir, "tagged_output.$extension")
-
-        // Para MP3 escribimos ID3v2.3 (TIT2, TPE1, TALB, APIC Front Cover JPEG y USLT) en Kotlin puro:
-        // 100 % inmune a errores de FFmpeg y leído por todos los reproductores de Android.
-        if (extension == "mp3") {
-            val (parsedArtist, parsedTitle) = splitArtistAndTitle(asset.title)
-            val coverBytes = squareCoverJpg?.let { runCatching { it.readBytes() }.getOrNull() }
-            val ok = Id3v23TagWriter.writeTags(
-                inputMp3 = audioFile,
-                outputMp3 = outputFile,
-                title = parsedTitle,
-                artist = parsedArtist,
-                album = parsedArtist ?: "Super_Viper",
-                coverJpegBytes = coverBytes,
-                lyrics = plainLyrics
-            )
-            if (ok) {
-                Log.i(TAG, "Portada ID3v2.3 incrustada correctamente en MP3 (${coverBytes?.size ?: 0} bytes)")
-                return outputFile
-            }
-            Log.w(TAG, "Id3v23TagWriter falló, intentando fallback FFmpeg")
-        }
-
-        // Para M4A / FLAC (o fallback de MP3) usamos FFmpeg con -c:v copy (sin codificador de video)
-        val ffmpegBinary = File(appContext.applicationInfo.nativeLibraryDir, "libffmpeg.so")
-        if (!ffmpegBinary.exists()) return null
-        val ffmpegLibDir = File(appContext.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
-
-        val cmd = mutableListOf(ffmpegBinary.absolutePath, "-y", "-i", audioFile.absolutePath)
-        if (squareCoverJpg != null) {
-            cmd.addAll(listOf("-i", squareCoverJpg.absolutePath))
-            cmd.addAll(listOf("-map", "0:a", "-map", "1:v"))
-        } else {
-            cmd.addAll(listOf("-map", "0"))
-        }
-        cmd.addAll(listOf("-c:a", "copy"))
-        if (squareCoverJpg != null) {
-            cmd.addAll(listOf("-c:v", "copy"))
-            if (extension != "mp3") {
-                cmd.addAll(listOf("-disposition:v:0", "attached_pic"))
-            }
-            cmd.addAll(listOf("-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)"))
-        }
-        if (extension == "mp3") {
-            cmd.addAll(listOf("-id3v2_version", "3"))
-        }
-        if (!plainLyrics.isNullOrBlank()) {
-            cmd.addAll(listOf("-metadata", "lyrics=${plainLyrics.take(12_000)}"))
-        }
-        cmd.add(outputFile.absolutePath)
-
-        return if (runFfmpegCommand(cmd, ffmpegLibDir) && outputFile.exists() && outputFile.length() > 0L) {
-            outputFile
-        } else {
-            null
-        }
-    }
-
-    /**
-     * Decodifica cualquier imagen (WebP, PNG, JPEG), recorta el centro en 1:1 y guarda
-     * un JPEG estándar optimizado para carátulas de música.
-     */
-    private fun cropAndSaveSquareJpeg(source: File, dest: File, targetSizePx: Int): File? {
-        return runCatching {
-            val decoded = BitmapFactory.decodeFile(source.absolutePath) ?: return null
-            val side = minOf(decoded.width, decoded.height)
-            if (side <= 0) {
-                decoded.recycle()
-                return null
-            }
-            val startX = (decoded.width - side) / 2
-            val startY = (decoded.height - side) / 2
-            val cropped = Bitmap.createBitmap(decoded, startX, startY, side, side)
-            if (cropped !== decoded) decoded.recycle()
-
-            val finalBitmap = if (side > targetSizePx) {
-                val scaled = Bitmap.createScaledBitmap(cropped, targetSizePx, targetSizePx, true)
-                if (scaled !== cropped) cropped.recycle()
-                scaled
-            } else {
-                cropped
-            }
-
-            try {
-                dest.outputStream().buffered().use { out ->
-                    finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-                }
-            } finally {
-                finalBitmap.recycle()
-            }
-            dest.takeIf { it.exists() && it.length() > 0L }
-        }.onFailure { err ->
-            Log.w(TAG, "Error recortando portada a JPEG cuadrado", err)
-        }.getOrNull()
-    }
-
-    private fun splitArtistAndTitle(rawTitle: String): Pair<String?, String> {
-        val cleaned = rawTitle.trim()
-        val separatorIdx = cleaned.indexOf(" - ")
-        if (separatorIdx in 1 until (cleaned.length - 3)) {
-            val artist = cleaned.substring(0, separatorIdx).trim()
-            val title = cleaned.substring(separatorIdx + 3).trim()
-            if (artist.isNotBlank() && title.isNotBlank()) {
-                return artist to title
-            }
-        }
-        return null to cleaned
-    }
-
-    private fun runFfmpegCommand(args: List<String>, ffmpegLibDir: File): Boolean {
-        return runCatching {
-            val pb = ProcessBuilder(args).apply {
-                redirectErrorStream(true)
-                environment()["LD_LIBRARY_PATH"] = listOf(
-                    ffmpegLibDir.absolutePath,
-                    appContext.applicationInfo.nativeLibraryDir
-                ).joinToString(":")
-            }
-            val process = pb.start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            val exitCode = process.waitFor()
-            if (exitCode != 0) {
-                Log.w(TAG, "FFmpeg falló (code=$exitCode): ${output.takeLast(400)}")
-            }
-            exitCode == 0
-        }.getOrDefault(false)
-    }
-
-    private fun resolveBestCoverArtUrl(asset: MediaAsset): String? {
-        val ytId = extractYouTubeVideoId(asset.sourceUrl)
-        if (ytId != null) {
-            return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
-        }
-        return asset.thumbnailUrl?.takeIf { it.startsWith("http") }
-    }
-
-    private fun extractYouTubeVideoId(url: String): String? {
-        return YOUTUBE_ID_REGEX.find(url)?.groupValues?.getOrNull(1)
-    }
-
-    private fun downloadSmallCoverToFile(url: String, destFile: File): File? {
-        return runCatching {
-            val conn = openConnectionFollowingRedirects(
-                url = url,
-                headers = mapOf("User-Agent" to MOBILE_USER_AGENT),
-                timeoutMs = 10_000
-            )
-            try {
-                if (conn.responseCode !in 200..299) return null
-                conn.inputStream.use { input ->
-                    destFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                destFile.takeIf { it.exists() && it.length() > 0L }
-            } finally {
-                conn.disconnect()
-            }
-        }.getOrNull()
-    }
-
-    /**
      * Intenta descargar únicamente subtítulos manuales (sin auto-subs ni comodines que provocan
      * HTTP 429 en YouTube). Si el video no tiene letra o falla, se ignora sin afectar el audio.
      */
@@ -1521,63 +1332,8 @@ class MediaDownloaderRepository(
     }
 
     /**
-     * Busca archivos de subtítulos descargados por yt-dlp en [tempDir] y devuelve
-     * `Pair(lrcSincronizado, textoPlano)` si existe contenido útil.
-     */
-    private fun extractLyricsFromTempDir(tempDir: File): Pair<String, String>? {
-        val subFiles = tempDir.listFiles()
-            ?.filter { it.isFile && it.extension.lowercase() in setOf("lrc", "vtt", "srt") }
-            .orEmpty()
-        if (subFiles.isEmpty()) return null
-
-        // Preferir español, luego inglés, luego cualquier otro; priorizar lrc > vtt > srt
-        val bestFile = subFiles.sortedWith(
-            compareBy<File>(
-                { file ->
-                    val name = file.name.lowercase()
-                    when {
-                        name.contains(".es") -> 0
-                        name.contains(".en") -> 1
-                        else -> 2
-                    }
-                },
-                { file ->
-                    when (file.extension.lowercase()) {
-                        "lrc" -> 0
-                        "vtt" -> 1
-                        else -> 2
-                    }
-                }
-            )
-        ).firstOrNull() ?: return null
-
-        val raw = runCatching { bestFile.readText(Charsets.UTF_8) }.getOrNull().orEmpty()
-        if (raw.isBlank()) return null
-
-        return if (bestFile.extension.equals("lrc", ignoreCase = true)) {
-            val plain = raw.lines()
-                .map { it.replace(LRC_TIMESTAMP_REGEX, "").trim() }
-                .filter { it.isNotBlank() }
-                .joinToString("\n")
-            if (plain.isBlank()) null else (raw.trim() to plain)
-        } else {
-            convertSubtitleToLrcAndPlain(raw)
-        }
-    }
-
-    private fun sanitizeFileName(rawTitle: String): String {
-        val cleaned = rawTitle
-            .replace(Regex("[/\\\\:*?\"<>|\\r\\n]"), "_")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .trim('.')
-        val limited = cleaned.take(80).trim()
-        return limited.ifBlank { "superviper_${System.currentTimeMillis()}" }
-    }
-
-    /**
-     * Exporta un archivo procesado localmente (conversor FFmpeg) a Descargas o Galería
-     * devolviendo su registro listo para el historial.
+     * Exporta un archivo procesado localmente (conversor FFmpeg o estados de WhatsApp)
+     * hacia Galería, Música o Descargas y devuelve su registro listo para el historial.
      */
     fun exportLocalFileToPublicStorage(
         sourceFile: File,
@@ -1586,225 +1342,14 @@ class MediaDownloaderRepository(
         mimeType: String,
         extension: String,
         subfolder: String? = "Convertidos"
-    ): DownloadItem {
-        val safeBaseName = sanitizeFileName(title)
-        val targetFileName = "$safeBaseName.$extension"
-        val exportedUri = if (mode == DownloadMode.IMAGE) {
-            exportImageToPictures(
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType,
-                platformSubfolder = subfolder
-            )
-        } else {
-            exportToDownloads(
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType,
-                platformSubfolder = subfolder
-            )
-        }
-        return DownloadItem(
-            id = UUID.randomUUID().toString(),
-            title = title,
-            sourceUrl = "",
-            thumbnailUrl = null,
-            mode = mode,
-            fileName = targetFileName,
-            fileUri = exportedUri,
-            fileSizeBytes = sourceFile.length(),
-            downloadedAtMillis = System.currentTimeMillis()
-        )
-    }
-
-    private fun exportAudioToMusic(
-        sourceFile: File,
-        targetFileName: String,
-        mimeType: String,
-        title: String,
-        platformSubfolder: String? = null
-    ): String {
-        val folderPath = buildSubfolderPath(platformSubfolder)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = appContext.contentResolver
-            val (artist, songTitle) = splitArtistAndTitle(title)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, targetFileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/$folderPath")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-                put(MediaStore.Audio.Media.IS_MUSIC, 1)
-                put(MediaStore.Audio.Media.TITLE, songTitle)
-                if (!artist.isNullOrBlank()) {
-                    put(MediaStore.Audio.Media.ARTIST, artist)
-                }
-            }
-            val itemUri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                ?: return exportToDownloads(sourceFile, targetFileName, mimeType, platformSubfolder)
-            try {
-                resolver.openOutputStream(itemUri)?.use { output ->
-                    sourceFile.inputStream().use { input ->
-                        input.copyTo(output)
-                    }
-                } ?: throw IOException("No se pudo abrir el flujo de escritura en Music.")
-                val finalizeValues = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                }
-                resolver.update(itemUri, finalizeValues, null, null)
-                return itemUri.toString()
-            } catch (e: Exception) {
-                resolver.delete(itemUri, null, null)
-                throw e
-            }
-        }
-        return exportToLegacyPublicFolder(
-            baseDir = Environment.DIRECTORY_MUSIC,
-            folderPath = folderPath,
-            sourceFile = sourceFile,
-            targetFileName = targetFileName,
-            mimeType = mimeType
-        )
-    }
-
-    private fun exportToDownloads(
-        sourceFile: File,
-        targetFileName: String,
-        mimeType: String,
-        platformSubfolder: String? = null
-    ): String {
-        val folderPath = buildSubfolderPath(platformSubfolder)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            exportWithMediaStore(
-                collectionUri = MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                relativePath = "${Environment.DIRECTORY_DOWNLOADS}/$folderPath",
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType
-            )
-        } else {
-            exportToLegacyPublicFolder(
-                baseDir = Environment.DIRECTORY_DOWNLOADS,
-                folderPath = folderPath,
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType
-            )
-        }
-    }
-
-    private fun exportImageToPictures(
-        sourceFile: File,
-        targetFileName: String,
-        mimeType: String,
-        platformSubfolder: String? = null
-    ): String {
-        val folderPath = buildSubfolderPath(platformSubfolder)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            exportWithMediaStore(
-                collectionUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                relativePath = "${Environment.DIRECTORY_PICTURES}/$folderPath",
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType
-            )
-        } else {
-            exportToLegacyPublicFolder(
-                baseDir = Environment.DIRECTORY_PICTURES,
-                folderPath = folderPath,
-                sourceFile = sourceFile,
-                targetFileName = targetFileName,
-                mimeType = mimeType
-            )
-        }
-    }
-
-    private fun buildSubfolderPath(platformSubfolder: String?): String {
-        val clean = platformSubfolder?.trim()?.takeIf { it.isNotBlank() }
-        return if (clean != null) "$SUBFOLDER_NAME/$clean" else SUBFOLDER_NAME
-    }
-
-    private fun exportWithMediaStore(
-        collectionUri: Uri,
-        relativePath: String,
-        sourceFile: File,
-        targetFileName: String,
-        mimeType: String
-    ): String {
-        val resolver = appContext.contentResolver
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, targetFileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-
-        val itemUri = resolver.insert(collectionUri, values)
-            ?: throw IOException("No se pudo crear el archivo en la carpeta pública.")
-
-        try {
-            resolver.openOutputStream(itemUri)?.use { output ->
-                sourceFile.inputStream().use { input ->
-                    input.copyTo(output)
-                }
-            } ?: throw IOException("No se pudo abrir el flujo de escritura.")
-
-            val publishValues = ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
-            }
-            resolver.update(itemUri, publishValues, null, null)
-            return itemUri.toString()
-        } catch (e: Exception) {
-            resolver.delete(itemUri, null, null)
-            throw e
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun exportToLegacyPublicFolder(
-        baseDir: String,
-        folderPath: String,
-        sourceFile: File,
-        targetFileName: String,
-        mimeType: String
-    ): String {
-        val publicRoot = Environment.getExternalStoragePublicDirectory(baseDir)
-        val appFolder = File(publicRoot, folderPath).apply { mkdirs() }
-        val destFile = resolveUniqueFile(appFolder, targetFileName)
-
-        sourceFile.inputStream().use { input ->
-            destFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
-        }
-
-        MediaScannerConnection.scanFile(
-            appContext,
-            arrayOf(destFile.absolutePath),
-            arrayOf(mimeType),
-            null
-        )
-
-        return FileProvider.getUriForFile(
-            appContext,
-            "${appContext.packageName}.fileprovider",
-            destFile
-        ).toString()
-    }
-
-    private fun resolveUniqueFile(directory: File, fileName: String): File {
-        var candidate = File(directory, fileName)
-        if (!candidate.exists()) return candidate
-
-        val dotIndex = fileName.lastIndexOf('.')
-        val base = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
-        val ext = if (dotIndex > 0) fileName.substring(dotIndex) else ""
-        var counter = 1
-        while (candidate.exists()) {
-            candidate = File(directory, "${base}_$counter$ext")
-            counter++
-        }
-        return candidate
-    }
+    ): DownloadItem = exporter.exportLocalFileToPublicStorage(
+        sourceFile = sourceFile,
+        title = title,
+        mode = mode,
+        mimeType = mimeType,
+        extension = extension,
+        subfolder = subfolder
+    )
 
     private fun mapErrorToSpanish(throwable: Throwable): String {
         if (throwable is YoutubeDL.CanceledException) {
@@ -1888,7 +1433,6 @@ class MediaDownloaderRepository(
 
     companion object {
         private const val TAG = "SuperViper"
-        private const val SUBFOLDER_NAME = "SuperViper"
         private const val MAX_CAROUSEL_ITEMS = 25
         private const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -1909,63 +1453,13 @@ class MediaDownloaderRepository(
             "\"username\"\\s*:\\s*\"([A-Za-z0-9._]{2,})\"",
             RegexOption.IGNORE_CASE
         )
-        private val YOUTUBE_ID_REGEX = Regex(
-            "(?:youtube\\.com/(?:watch\\?v=|shorts/|embed/|live/)|youtu\\.be/)([A-Za-z0-9_-]{11})",
-            RegexOption.IGNORE_CASE
-        )
-        private val SUB_CUE_REGEX = Regex(
-            "(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{2,3})\\s*-->\\s*(?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{2,3}"
-        )
-        private val HTML_OR_VTT_TAG_REGEX = Regex("<[^>]+>")
-        private val LRC_TIMESTAMP_REGEX = Regex("\\[\\d{2}:\\d{2}(?:\\.\\d{2,3})?\\]")
         private val DIRECT_IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".webp", ".gif")
 
         /**
-         * Convierte subtítulos WebVTT o SRT en letras sincronizadas `.lrc` y texto plano limpio.
+         * Delega la conversión de subtítulos WebVTT/SRT a `.lrc` y texto plano limpio.
          */
-        fun convertSubtitleToLrcAndPlain(rawSubtitle: String): Pair<String, String>? {
-            val lrcLines = mutableListOf<String>()
-            val plainLines = mutableListOf<String>()
-            var lastText = ""
-
-            val blocks = rawSubtitle.replace("\r\n", "\n").split(Regex("\n{2,}"))
-            for (block in blocks) {
-                val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
-                if (lines.isEmpty()) continue
-                val cueIndex = lines.indexOfFirst { SUB_CUE_REGEX.containsMatchIn(it) }
-                if (cueIndex == -1) continue
-
-                val match = SUB_CUE_REGEX.find(lines[cueIndex]) ?: continue
-                val hours = match.groupValues[1].toIntOrNull() ?: 0
-                val minutes = match.groupValues[2].toIntOrNull() ?: 0
-                val seconds = match.groupValues[3].toIntOrNull() ?: 0
-                val fracRaw = match.groupValues[4]
-                val centis = if (fracRaw.length >= 2) fracRaw.substring(0, 2).toIntOrNull() ?: 0 else 0
-                val totalMinutes = hours * 60 + minutes
-                val timestamp = String.format(java.util.Locale.US, "[%02d:%02d.%02d]", totalMinutes, seconds, centis)
-
-                val text = lines.drop(cueIndex + 1)
-                    .joinToString(" ") { line ->
-                        line.replace(HTML_OR_VTT_TAG_REGEX, "")
-                            .replace("&amp;", "&")
-                            .replace("&quot;", "\"")
-                            .replace("&#39;", "'")
-                            .replace("&lt;", "<")
-                            .replace("&gt;", ">")
-                            .trim()
-                    }
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-
-                if (text.isBlank() || text.equals(lastText, ignoreCase = true)) continue
-                lastText = text
-                lrcLines.add("$timestamp $text")
-                plainLines.add(text)
-            }
-
-            if (lrcLines.isEmpty()) return null
-            return lrcLines.joinToString("\n") to plainLines.joinToString("\n")
-        }
+        fun convertSubtitleToLrcAndPlain(rawSubtitle: String): Pair<String, String>? =
+            AudioMetadataProcessor.convertSubtitleToLrcAndPlain(rawSubtitle)
         private val PLAYABLE_EXTENSIONS = setOf("mp4", "webm", "mov", "mkv", "flv", "m4a", "mp3", "opus")
 
         /**
