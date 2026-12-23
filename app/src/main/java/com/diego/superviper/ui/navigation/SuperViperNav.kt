@@ -37,6 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +67,7 @@ import com.diego.superviper.ui.components.CyberSpaceBackdrop
 import com.diego.superviper.ui.components.FloatingAudioMiniPlayer
 import com.diego.superviper.ui.download.DownloadScreen
 import com.diego.superviper.ui.download.DownloadViewModel
+import com.diego.superviper.ui.download.WhatsAppStatusDialog
 import com.diego.superviper.ui.history.HistoryScreen
 import com.diego.superviper.ui.history.HistoryViewModel
 import com.diego.superviper.ui.settings.SettingsScreen
@@ -70,6 +75,7 @@ import com.diego.superviper.ui.settings.SettingsViewModel
 import com.diego.superviper.ui.theme.TextPrimary
 import com.diego.superviper.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Destinos principales del dock flotante de navegación.
@@ -130,6 +136,12 @@ fun SuperViperNav(
     val historyUiState by historyViewModel.uiState.collectAsStateWithLifecycle()
     val settingsUiState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val audioPlayerState by app.mediaPlayerController.state.collectAsStateWithLifecycle()
+    val navScope = rememberCoroutineScope()
+    var showWhatsAppStatuses by remember { mutableStateOf(false) }
+
+    val audioPlaylist = remember(historyUiState.items) {
+        historyUiState.items.filter { it.mode.isAudio }
+    }
 
     val navigateToTab: (SuperViperDestination) -> Unit = { destination ->
         navController.navigate(destination.route) {
@@ -194,6 +206,8 @@ fun SuperViperNav(
                     FloatingAudioMiniPlayer(
                         state = audioPlayerState,
                         onTogglePlayPause = app.mediaPlayerController::togglePlayPause,
+                        onSkipPrevious = app.mediaPlayerController::skipPrevious,
+                        onSkipNext = app.mediaPlayerController::skipNext,
                         onSeekTo = app.mediaPlayerController::seekTo,
                         onClose = app.mediaPlayerController::stop
                     )
@@ -245,9 +259,13 @@ fun SuperViperNav(
                         onEnqueueBatch = downloadViewModel::enqueueBatchDownloads,
                         onSelectSearchResult = downloadViewModel::onSelectSearchResult,
                         onClearSearchResults = downloadViewModel::clearSearchResults,
+                        onSelectRecentSearch = downloadViewModel::onSelectRecentSearch,
+                        onClearRecentSearches = downloadViewModel::onClearRecentSearches,
+                        onCustomFileNameChanged = downloadViewModel::onCustomFileNameChanged,
                         onStartLocalConversion = downloadViewModel::convertLocalVideo,
                         onCancelLocalConversion = downloadViewModel::cancelLocalConversion,
-                        onPlayAudio = app.mediaPlayerController::playAudio,
+                        onPlayAudio = { item -> app.mediaPlayerController.playAudio(item, audioPlaylist) },
+                        onOpenWhatsAppStatuses = { showWhatsAppStatuses = true },
                         onLoadFullPlaylist = downloadViewModel::loadFullPlaylist,
                         onModeSelected = downloadViewModel::onModeSelected,
                         onQualitySelected = downloadViewModel::onQualitySelected,
@@ -280,7 +298,7 @@ fun SuperViperNav(
                             navigateToTab(SuperViperDestination.Download)
                             downloadViewModel.pasteAndAnalyze(url)
                         },
-                        onPlayAudio = app.mediaPlayerController::playAudio
+                        onPlayAudio = { item -> app.mediaPlayerController.playAudio(item, audioPlaylist) }
                     )
                 }
                 composable(SuperViperDestination.Settings.route) {
@@ -300,6 +318,7 @@ fun SuperViperNav(
                         onToggleOrganizeByPlatform = settingsViewModel::setOrganizeByPlatform,
                         onToggleShareSheetAutoDownload = settingsViewModel::setShareSheetAutoDownload,
                         onToggleSponsorBlock = settingsViewModel::setSponsorBlockEnabled,
+                        onToggleTurboDownload = settingsViewModel::setTurboDownloadEnabled,
                         onSavePlatformCookies = settingsViewModel::saveCookiesForPlatform,
                         onClearAllCookies = settingsViewModel::clearAllCookies,
                         onSelectYtDlpChannel = settingsViewModel::setYtDlpChannel,
@@ -312,6 +331,19 @@ fun SuperViperNav(
                     )
                 }
             }
+        }
+
+        if (showWhatsAppStatuses) {
+            WhatsAppStatusDialog(
+                repository = app.whatsAppStatusRepository,
+                savedTreeUriString = appSettings.whatsappStatusesTreeUri,
+                onTreeUriGranted = { uriStr ->
+                    navScope.launch {
+                        app.settingsRepository.setWhatsappStatusesTreeUri(uriStr)
+                    }
+                },
+                onDismiss = { showWhatsAppStatuses = false }
+            )
         }
 
         if (settingsUiState.showUpdateDialog) {

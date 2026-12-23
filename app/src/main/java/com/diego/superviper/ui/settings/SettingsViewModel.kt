@@ -134,6 +134,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setSponsorBlockEnabled(enabled) }
     }
 
+    fun setTurboDownloadEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setTurboDownloadEnabled(enabled) }
+    }
+
     fun setYtDlpChannel(channel: YtDlpChannel) {
         viewModelScope.launch { settingsRepository.setYtDlpChannel(channel) }
     }

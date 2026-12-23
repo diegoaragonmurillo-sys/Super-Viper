@@ -62,10 +62,14 @@ class DownloadViewModel(
                         state.copy(
                             selectedMode = settings.defaultMode,
                             selectedQuality = settings.defaultQuality,
-                            audioBitrate = settings.audioBitrate
+                            audioBitrate = settings.audioBitrate,
+                            recentSearches = settings.recentSearches
                         )
                     } else {
-                        state.copy(audioBitrate = settings.audioBitrate)
+                        state.copy(
+                            audioBitrate = settings.audioBitrate,
+                            recentSearches = settings.recentSearches
+                        )
                     }
                 }
             }
@@ -183,6 +187,7 @@ class DownloadViewModel(
                 isSearchingYouTube = false,
                 searchResults = emptyList(),
                 mediaInfo = null,
+                customFileNameInput = "",
                 selectedAssetIds = emptySet(),
                 trimEnabled = false,
                 trimStartInput = "00:00",
@@ -213,6 +218,19 @@ class DownloadViewModel(
                 successMessage = null
             )
         }
+    }
+
+    fun onCustomFileNameChanged(value: String) {
+        _uiState.update { it.copy(customFileNameInput = value, errorMessage = null) }
+    }
+
+    fun onSelectRecentSearch(query: String) {
+        _uiState.update { it.copy(urlInput = query, detectedBatchUrls = emptyList()) }
+        analyzeUrl(explicitUrl = query)
+    }
+
+    fun onClearRecentSearches() {
+        viewModelScope.launch { settingsRepository.clearRecentSearches() }
     }
 
     fun onToggleTrim(enabled: Boolean) {
@@ -371,6 +389,7 @@ class DownloadViewModel(
                             urlInput = info.sourceUrl,
                             isAnalyzing = false,
                             mediaInfo = info,
+                            customFileNameInput = info.title,
                             selectedMode = defaultMode,
                             selectedQuality = defaultQuality,
                             selectedAssetIds = info.assets.map { asset -> asset.id }.toSet(),
@@ -405,6 +424,7 @@ class DownloadViewModel(
         downloadCoordinator.clearFeedback()
         analyzeJob?.cancel()
         analyzeJob = viewModelScope.launch {
+            settingsRepository.addRecentSearch(query)
             _uiState.update {
                 it.copy(
                     urlInput = query,
@@ -499,10 +519,16 @@ class DownloadViewModel(
         val mediaInfo = currentState.mediaInfo ?: return
         if (currentState.isAnalyzing) return
 
-        val targets = if (mediaInfo.isCarousel) {
+        val rawTargets = if (mediaInfo.isCarousel) {
             mediaInfo.assets.filter { it.id in currentState.selectedAssetIds }
         } else {
             mediaInfo.assets
+        }
+        val customName = currentState.customFileNameInput.trim()
+        val targets = if (!mediaInfo.isCarousel && customName.isNotBlank() && rawTargets.size == 1) {
+            listOf(rawTargets.first().copy(title = customName))
+        } else {
+            rawTargets
         }
 
         if (targets.isEmpty()) {

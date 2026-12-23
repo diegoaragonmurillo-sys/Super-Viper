@@ -108,6 +108,7 @@ fun SettingsScreen(
     onToggleOrganizeByPlatform: (Boolean) -> Unit,
     onToggleShareSheetAutoDownload: (Boolean) -> Unit,
     onToggleSponsorBlock: (Boolean) -> Unit,
+    onToggleTurboDownload: (Boolean) -> Unit,
     onSavePlatformCookies: (CookiePlatform) -> Unit,
     onClearAllCookies: () -> Unit,
     onSelectYtDlpChannel: (YtDlpChannel) -> Unit,
@@ -452,6 +453,16 @@ fun SettingsScreen(
                 checked = settings.sponsorBlockEnabled,
                 accentColor = NeonMagenta,
                 onCheckedChange = onToggleSponsorBlock
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            SettingSwitchRow(
+                title = "Acelerador Turbo (aria2c)",
+                subtitle = "Descargas multi-conexión hasta 8 hilos para videos grandes",
+                checked = settings.turboDownloadEnabled,
+                accentColor = primaryColor,
+                onCheckedChange = onToggleTurboDownload
             )
         }
 

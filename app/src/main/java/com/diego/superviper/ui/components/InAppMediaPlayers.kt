@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -71,6 +73,8 @@ import java.util.Locale
 fun FloatingAudioMiniPlayer(
     state: AudioPlayerState,
     onTogglePlayPause: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onSkipNext: () -> Unit,
     onSeekTo: (Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
@@ -159,6 +163,21 @@ fun FloatingAudioMiniPlayer(
                     }
                 }
 
+                if (state.playlist.size > 1) {
+                    IconButton(
+                        onClick = onSkipPrevious,
+                        enabled = state.hasPrevious || state.positionMs > 3000,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Canción anterior",
+                            tint = if (state.hasPrevious || state.positionMs > 3000) TextPrimary else TextSecondary.copy(alpha = 0.4f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -176,6 +195,21 @@ fun FloatingAudioMiniPlayer(
                         tint = primary,
                         modifier = Modifier.size(20.dp)
                     )
+                }
+
+                if (state.playlist.size > 1) {
+                    IconButton(
+                        onClick = onSkipNext,
+                        enabled = state.hasNext,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Siguiente canción",
+                            tint = if (state.hasNext) TextPrimary else TextSecondary.copy(alpha = 0.4f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
                 IconButton(
